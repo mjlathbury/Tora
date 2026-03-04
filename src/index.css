@@ -1,0 +1,95 @@
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap');
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Inter", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+  
+  --color-tora-blue: #38BDF8;
+  --color-tora-orange: #F59E0B;
+  --color-tora-dark: #0F172A;
+  --color-tora-red: #EF4444;
+  --color-tora-emerald: #10B981;
+  --color-tora-amber: #F59E0B;
+}
+
+@variant dark (&:where(.dark, .dark *, [data-theme="dark"], [data-theme="dark"] *));
+
+@layer base {
+  :root {
+    color-scheme: light;
+  }
+  
+  .dark, [data-theme="dark"] {
+    color-scheme: dark;
+  }
+
+  body {
+    @apply bg-slate-50 text-slate-900 transition-colors duration-300;
+  }
+  
+  :where(.dark, [data-theme="dark"]) body {
+    @apply bg-slate-950 text-slate-100;
+  }
+}
+
+/* Custom DayPicker Styles */
+.rdp {
+  --rdp-cell-size: 40px;
+  --rdp-accent-color: #38BDF8;
+  --rdp-background-color: #f1f5f9;
+  margin: 0;
+}
+
+.dark .rdp {
+  --rdp-background-color: #1e293b;
+  --rdp-accent-color: #38BDF8;
+}
+
+.rdp-day_selected, 
+.rdp-day_selected:focus-visible, 
+.rdp-day_selected:hover {
+  background-color: var(--rdp-accent-color) !important;
+  color: white !important;
+}
+
+.rdp-day_range_middle {
+  background-color: #e2e8f0 !important;
+  color: #0F172A !important;
+  border-radius: 0 !important;
+}
+
+.dark .rdp-day_range_middle {
+  background-color: #334155 !important;
+  color: #f8fafc !important;
+}
+
+.rdp-day_range_start {
+  border-top-right-radius: 0 !important;
+  border-bottom-right-radius: 0 !important;
+}
+
+.rdp-day_range_end {
+  border-top-left-radius: 0 !important;
+  border-bottom-left-radius: 0 !important;
+}
+
+.rdp-button:hover:not([disabled]):not(.rdp-day_selected) {
+  background-color: rgba(56, 189, 248, 0.1);
+}
+
+.dark .rdp-button:hover:not([disabled]):not(.rdp-day_selected) {
+  background-color: rgba(56, 189, 248, 0.2);
+}
+
+.rdp-day_bankHoliday {
+  background-color: rgba(245, 158, 11, 0.1) !important;
+  color: #F59E0B !important;
+  font-weight: 700 !important;
+  border: 1px solid rgba(245, 158, 11, 0.3) !important;
+}
+
+.dark .rdp-day_bankHoliday {
+  background-color: rgba(245, 158, 11, 0.2) !important;
+  border-color: rgba(245, 158, 11, 0.4) !important;
+}

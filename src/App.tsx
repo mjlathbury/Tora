@@ -1,0 +1,939 @@
+import React, { useState, useEffect, useMemo } from "react";
+import { 
+  Calendar as CalendarIcon, 
+  Clock, 
+  CheckCircle2, 
+  XCircle, 
+  AlertCircle, 
+  Plus, 
+  ChevronLeft, 
+  ChevronRight,
+  Info,
+  Sun,
+  Moon,
+  LogOut,
+  User as UserIcon,
+  Shield,
+  LayoutDashboard
+} from "lucide-react";
+import { 
+  format, 
+  isWeekend, 
+  eachDayOfInterval, 
+  isSameDay, 
+  parseISO, 
+  addMonths, 
+  subMonths,
+  startOfMonth,
+  endOfMonth,
+  startOfWeek,
+  endOfWeek,
+  isSameMonth,
+  isToday,
+  addDays,
+  addWeeks,
+  isBefore,
+  startOfDay
+} from "date-fns";
+import { DayPicker, DateRange } from "react-day-picker";
+import "react-day-picker/dist/style.css";
+import { motion, AnimatePresence } from "motion/react";
+import { clsx, type ClassValue } from "clsx";
+import { twMerge } from "tailwind-merge";
+
+function cn(...inputs: ClassValue[]) {
+  return twMerge(clsx(inputs));
+}
+
+const ToraLogo = ({ className }: { className?: string }) => (
+  <svg viewBox="0 0 100 100" className={cn("w-10 h-10", className)} fill="none" xmlns="http://www.w3.org/2000/svg">
+    <path 
+      d="M25 25C25 25 35 20 50 45V85" 
+      stroke="#38BDF8" 
+      strokeWidth="12" 
+      strokeLinecap="round" 
+      strokeLinejoin="round"
+    />
+    <path 
+      d="M75 25C75 25 65 20 50 45V85" 
+      stroke="#F59E0B" 
+      strokeWidth="12" 
+      strokeLinecap="round" 
+      strokeLinejoin="round"
+    />
+  </svg>
+);
+
+interface User {
+  id: number;
+  name: string;
+  email: string;
+  employee_number: string;
+  role: 'employee' | 'manager' | 'admin';
+  contract_hours_per_week: number;
+  entitlement_weeks: number;
+  carry_over_hours: number;
+  current_year_bank: number;
+}
+
+interface LeaveRequest {
+  id: number;
+  user_id: number;
+  user_name: string;
+  user_employee_number: string;
+  start_date: string;
+  end_date: string;
+  type: 'holiday' | 'unpaid';
+  status: 'pending' | 'approved' | 'declined';
+  total_hours: number;
+  created_at: string;
+}
+
+interface BankHoliday {
+  id: number;
+  date: string;
+  name: string;
+}
+
+export default function App() {
+  const [user, setUser] = useState<User | null>(null);
+  const [requests, setRequests] = useState<LeaveRequest[]>([]);
+  const [bankHolidays, setBankHolidays] = useState<BankHoliday[]>([]);
+  const [selectedRange, setSelectedRange] = useState<DateRange | undefined>();
+  const [isUnpaid, setIsUnpaid] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [submitting, setSubmitting] = useState(false);
+  const [cancellingId, setCancellingId] = useState<number | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<number | null>(null);
+  const [allUsers, setAllUsers] = useState<User[]>([]);
+  const [error, setError] = useState<string | null>(null);
+
+  const [userName, setUserName] = useState("");
+  const [employeeNumber, setEmployeeNumber] = useState("");
+
+  const [newUserName, setNewUserName] = useState("");
+  const [newUserEmpNum, setNewUserEmpNum] = useState("");
+  const [theme, setTheme] = useState<'light' | 'dark'>(() => {
+    if (typeof window !== 'undefined') {
+      return localStorage.getItem('tora_theme') as 'light' | 'dark' || 'light';
+    }
+    return 'light';
+  });
+
+  useEffect(() => {
+    const root = window.document.documentElement;
+    if (theme === 'dark') {
+      root.classList.add('dark');
+      root.setAttribute('data-theme', 'dark');
+    } else {
+      root.classList.remove('dark');
+      root.setAttribute('data-theme', 'light');
+    }
+    localStorage.setItem('tora_theme', theme);
+  }, [theme]);
+
+  useEffect(() => {
+    const savedUserId = localStorage.getItem("tora_user_id");
+    if (savedUserId) {
+      fetchData(parseInt(savedUserId));
+    } else {
+      setLoading(false);
+    }
+  }, []);
+
+  const fetchData = async (userId: number) => {
+    try {
+      const timestamp = Date.now();
+      const responses = await Promise.all([
+        fetch(`/api/user?id=${userId}&t=${timestamp}`),
+        fetch(`/api/leave-requests?user_id=${userId}&t=${timestamp}`),
+        fetch(`/api/bank-holidays?t=${timestamp}`)
+      ]);
+
+      // Check if any response is not OK
+      for (const res of responses) {
+        if (!res.ok) {
+          if (res.status === 404) {
+            localStorage.removeItem("tora_user_id");
+            setUser(null);
+            return; // Gracefully exit if user is not found
+          }
+          const errorText = await res.text();
+          throw new Error(`API error (${res.status}): ${errorText || res.statusText}`);
+        }
+      }
+
+      const [userRes, reqRes, bhRes] = responses;
+      const userData = await userRes.json();
+      const reqData = await reqRes.json();
+      const bhData = await bhRes.json();
+      
+      if (userData && !userData.error) {
+        console.log("User data fetched successfully:", userData);
+        setUser(userData);
+        setUserName(userData.name || "");
+        setEmployeeNumber(userData.employee_number || "");
+        setRequests(reqData);
+        setBankHolidays(bhData);
+        localStorage.setItem("tora_user_id", userData.id.toString());
+
+        // If admin, fetch all users
+        if (userData.role === 'admin') {
+          console.log(`Fetching all users as admin ${userData.id}`);
+          const usersRes = await fetch(`/api/admin/users?admin_id=${userData.id}&t=${Date.now()}`);
+          if (usersRes.ok) {
+            const usersData = await usersRes.json();
+            console.log(`Fetched ${usersData.length} users`);
+            setAllUsers(usersData);
+          } else {
+            console.error("Failed to fetch all users:", await usersRes.text());
+          }
+        }
+      } else {
+        setUser(null);
+        localStorage.removeItem("tora_user_id");
+      }
+    } catch (error) {
+      console.error("Error fetching data:", error);
+      // If it's a network error, maybe the server is restarting
+      if (error instanceof Error && error.message.includes("Failed to fetch")) {
+        console.warn("Network error detected. The server might be restarting.");
+      }
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleDeleteUser = async (targetUserId: number) => {
+    if (!user || user.role !== 'admin') {
+      console.error("Delete failed: User is not an admin or not logged in", user);
+      return;
+    }
+    
+    console.log(`Attempting to delete user ${targetUserId} as admin ${user.id}`);
+    
+    try {
+      const res = await fetch(`/api/admin/users/${targetUserId}?admin_id=${user.id}`, {
+        method: 'DELETE'
+      });
+      
+      const data = await res.json();
+      console.log("[DELETE] Response data:", data);
+      
+      if (res.ok) {
+        console.log(`[DELETE] Successfully deleted user ${targetUserId}`);
+        setConfirmDeleteId(null);
+        if (data.users) {
+          setAllUsers(data.users);
+        }
+        // Also refresh other data to ensure bank balances are correct
+        await fetchData(user.id);
+      } else {
+        console.error("[DELETE] Failed:", data);
+        setError(data.error || "Failed to delete user");
+      }
+    } catch (error) {
+      console.error("[DELETE] Network error:", error);
+      setError("Network error while deleting user. Please check your connection.");
+    }
+  };
+
+  const handleUpdateUserRole = async (targetUserId: number, newRole: string) => {
+    if (!user || user.role !== 'admin') return;
+    try {
+      const res = await fetch(`/api/admin/users/${targetUserId}/role?admin_id=${user.id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ role: newRole })
+      });
+      const data = await res.json();
+      if (res.ok) {
+        if (data.users) {
+          setAllUsers(data.users);
+        }
+        fetchData(user.id);
+      } else {
+        setError(data.error || "Failed to update role");
+      }
+    } catch (error) {
+      console.error("Error updating user role:", error);
+      setError("Failed to update user role.");
+    }
+  };
+
+  const handleAddUser = async () => {
+    if (!user || user.role !== 'admin') return;
+    if (!newUserName || !newUserEmpNum) {
+      setError("Name and Employee Number are required.");
+      return;
+    }
+    try {
+      const res = await fetch(`/api/admin/users?admin_id=${user.id}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ 
+          name: newUserName, 
+          employee_number: newUserEmpNum
+        })
+      });
+      const data = await res.json();
+      if (res.ok) {
+        setAllUsers(data.users);
+        setNewUserName("");
+        setNewUserEmpNum("");
+      } else {
+        setError(data.error || "Failed to add user");
+      }
+    } catch (error) {
+      console.error("Error adding user:", error);
+      setError("Failed to add user.");
+    }
+  };
+
+  const handleLogin = async () => {
+    if (!userName || !employeeNumber) return;
+    setLoading(true);
+    setError(null);
+    try {
+      const res = await fetch("/api/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: userName, employee_number: employeeNumber })
+      });
+      const userData = await res.json();
+      if (res.ok && userData && !userData.error) {
+        await fetchData(userData.id);
+      } else {
+        setError(userData.error || "Incorrect user details. Access denied.");
+      }
+    } catch (error) {
+      console.error("Login error:", error);
+      setError("Failed to connect to server.");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleLogout = () => {
+    setUser(null);
+    setUserName("");
+    setEmployeeNumber("");
+    setRequests([]);
+    localStorage.removeItem("tora_user_id");
+  };
+
+  const calculation = useMemo(() => {
+    if (!selectedRange?.from || !selectedRange?.to || !user) return null;
+    
+    const interval = eachDayOfInterval({
+      start: selectedRange.from,
+      end: selectedRange.to
+    });
+
+    const dailyHours = user.contract_hours_per_week / 5;
+    
+    let holidayDays = 0;
+    let daysOff = 0;
+    let bhDays = 0;
+    let totalHours = 0;
+
+    interval.forEach((day, index) => {
+      const dateStr = format(day, 'yyyy-MM-dd');
+      const isClosedDay = (
+        (dateStr.endsWith('-01-01')) || // New Year's Day
+        (dateStr.endsWith('-12-25')) || // Christmas
+        (dateStr.endsWith('-12-26')) || // Boxing Day
+        (dateStr === '2025-04-20') ||   // Easter Sunday 2025
+        (dateStr === '2026-04-05') ||   // Easter Sunday 2026
+        (dateStr === '2027-03-28') ||   // Easter Sunday 2027
+        (dateStr === '2028-04-16') ||   // Easter Sunday 2028
+        (dateStr === '2029-04-01')      // Easter Sunday 2029
+      );
+
+      const isHolidayDay = (index % 7) < 5;
+
+      if (isClosedDay) {
+        // Closed days are always 0 hours
+      } else if (isHolidayDay) {
+        holidayDays++;
+        totalHours += dailyHours;
+      } else {
+        // These are the 2 "days off" in every 7 days
+        daysOff++;
+      }
+    });
+
+    return { holidayDays, daysOff, bhDays, totalHours: isUnpaid ? 0 : totalHours };
+  }, [selectedRange, user, bankHolidays, isUnpaid]);
+
+  const handleSubmit = async () => {
+    if (!selectedRange?.from || !selectedRange?.to || !user) return;
+
+    // Lead time validation: 4 weeks
+    const minDate = addWeeks(startOfDay(new Date()), 4);
+    if (isBefore(selectedRange.from, minDate)) {
+      setError("Holidays must be booked at least 4 weeks in advance.");
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      const res = await fetch("/api/leave-requests", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          user_id: user.id,
+          start_date: format(selectedRange.from, 'yyyy-MM-dd'),
+          end_date: format(selectedRange.to, 'yyyy-MM-dd'),
+          type: isUnpaid ? 'unpaid' : 'holiday'
+        })
+      });
+      if (res.ok) {
+        setSelectedRange(undefined);
+        fetchData(user.id);
+      } else {
+        const err = await res.json();
+        setError(err.error || "Failed to submit request");
+      }
+    } catch (error) {
+      console.error("Error submitting request:", error);
+      setError("Failed to submit request.");
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleStatusChange = async (id: number, status: string) => {
+    if (!user) return;
+    try {
+      const res = await fetch(`/api/leave-requests/${id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ status, admin_id: user.id })
+      });
+      if (res.ok) {
+        fetchData(user.id);
+      } else {
+        const err = await res.json();
+        setError(err.error || "Failed to update status");
+      }
+    } catch (error) {
+      console.error("Error updating status:", error);
+      setError("Failed to update request status.");
+    }
+  };
+
+  const handleCancel = async (id: number, status: string) => {
+    // Optimistic update
+    const previousRequests = [...requests];
+    setRequests(requests.filter(req => req.id !== id));
+    
+    setCancellingId(id);
+    try {
+      const res = await fetch(`/api/leave-requests/${id}`, {
+        method: "DELETE"
+      });
+      if (res.ok) {
+        fetchData(user!.id); // Refresh to get updated balance and confirm state
+      } else {
+        const err = await res.json();
+        setError(err.error || "Failed to remove request");
+        setRequests(previousRequests); // Rollback
+      }
+    } catch (error) {
+      console.error("Error removing request:", error);
+      setError("An error occurred while removing the request.");
+      setRequests(previousRequests); // Rollback
+    } finally {
+      setCancellingId(null);
+    }
+  };
+
+  if (loading) {
+    return (
+      <div className="min-h-screen bg-slate-50 dark:bg-slate-950 flex flex-col items-center justify-center gap-6 transition-colors duration-300">
+        <ToraLogo className="w-20 h-20 animate-pulse" />
+        <div className="animate-pulse text-tora-blue font-sans font-bold text-xl tracking-widest uppercase">Loading TORA...</div>
+      </div>
+    );
+  }
+
+  if (!user) {
+    return (
+      <div className="min-h-screen bg-slate-50 dark:bg-slate-950 font-sans p-4 flex items-center justify-center transition-colors duration-300">
+        <div className="max-w-md w-full space-y-8 bg-white dark:bg-slate-900 p-8 rounded-3xl shadow-2xl border-t-8 border-tora-blue relative overflow-hidden">
+          <div className="absolute top-4 right-4">
+            <button 
+              onClick={() => setTheme(theme === 'light' ? 'dark' : 'light')}
+              className="p-2 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400 hover:bg-slate-200 dark:hover:bg-slate-700 transition-all"
+            >
+              {theme === 'light' ? <Moon className="w-5 h-5" /> : <Sun className="w-5 h-5" />}
+            </button>
+          </div>
+
+          <div className="text-center space-y-4">
+            <div className="mx-auto flex justify-center">
+              <ToraLogo className="w-24 h-24 drop-shadow-xl" />
+            </div>
+            <h1 className="text-4xl font-black text-tora-blue tracking-tighter uppercase italic">TORA</h1>
+            <p className="text-slate-500 dark:text-slate-400 font-medium">Manage your time off with precision</p>
+          </div>
+
+          <div className="space-y-6">
+            {error && (
+              <div className="bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 text-red-600 dark:text-red-400 px-4 py-3 rounded-xl text-sm font-medium flex items-center gap-2">
+                <AlertCircle className="w-4 h-4" />
+                {error}
+              </div>
+            )}
+            <div className="space-y-4">
+              <div className="space-y-2">
+                <label className="text-[10px] uppercase tracking-widest text-tora-blue font-bold px-1 opacity-70">Full Name</label>
+                <input 
+                  type="text" 
+                  value={userName}
+                  onChange={(e) => setUserName(e.target.value)}
+                  className="w-full bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-4 py-3 text-sm font-medium focus:outline-none focus:ring-2 focus:ring-tora-blue/20 focus:border-tora-blue dark:text-white transition-all"
+                  placeholder="Enter your name"
+                />
+              </div>
+              <div className="space-y-2">
+                <label className="text-[10px] uppercase tracking-widest text-tora-blue font-bold px-1 opacity-70">Employee Number</label>
+                <input 
+                  type="text" 
+                  value={employeeNumber}
+                  onChange={(e) => setEmployeeNumber(e.target.value)}
+                  className="w-full bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-4 py-3 text-sm font-medium focus:outline-none focus:ring-2 focus:ring-tora-blue/20 focus:border-tora-blue dark:text-white transition-all"
+                  placeholder="Enter employee number"
+                />
+              </div>
+            </div>
+
+            <button 
+              onClick={handleLogin}
+              className="w-full bg-tora-blue text-white py-4 rounded-xl font-bold uppercase tracking-widest hover:bg-opacity-90 transition-all shadow-lg shadow-tora-blue/20 active:scale-[0.98]"
+            >
+              Enter Dashboard
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 font-sans p-4 md:p-8 transition-colors duration-300">
+      <div className="max-w-5xl mx-auto space-y-8">
+        {/* Header */}
+        <header className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-white dark:bg-slate-900 p-4 sm:p-6 rounded-3xl shadow-sm border-b-4 border-tora-orange transition-all">
+          <div className="flex items-center gap-4 sm:gap-6">
+            <div className="bg-slate-50 dark:bg-slate-800 p-2 rounded-2xl shadow-inner shrink-0 flex items-center justify-center w-16 h-16 sm:w-20 sm:h-20 overflow-hidden border border-slate-100 dark:border-slate-700">
+              <ToraLogo className="w-full h-full" />
+            </div>
+            <div className="min-w-0">
+              <h1 className="text-2xl sm:text-3xl md:text-4xl font-black tracking-tighter text-tora-blue italic uppercase">TORA</h1>
+              <p className="text-slate-500 dark:text-slate-400 font-medium text-xs sm:text-sm mt-0.5 truncate">Welcome back, {user.name}</p>
+            </div>
+          </div>
+          <div className="flex items-center justify-between sm:justify-end gap-4 sm:gap-8 bg-slate-50 dark:bg-slate-800/50 p-3 sm:p-4 rounded-2xl border border-slate-100 dark:border-slate-700">
+            <div className="flex items-center gap-2">
+              <button 
+                onClick={() => setTheme(theme === 'light' ? 'dark' : 'light')}
+                className="p-2.5 rounded-xl bg-white dark:bg-slate-800 text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-700 transition-all shadow-sm border border-slate-200 dark:border-slate-700"
+                title="Toggle Theme"
+              >
+                {theme === 'light' ? <Moon className="w-5 h-5" /> : <Sun className="w-5 h-5" />}
+              </button>
+              {user.role !== 'admin' && (
+                <div className="text-left sm:text-right px-2">
+                  <p className="text-[9px] sm:text-[10px] uppercase tracking-widest text-tora-blue font-bold opacity-70">Balance</p>
+                  <p className="text-2xl sm:text-3xl font-black text-tora-blue tracking-tight">{user.current_year_bank.toFixed(1)}<span className="text-xs ml-1 font-medium text-slate-400 dark:text-slate-500">hrs</span></p>
+                </div>
+              )}
+            </div>
+            <button 
+              onClick={handleLogout}
+              className="bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 p-2.5 rounded-xl hover:bg-red-50 dark:hover:bg-red-900/20 hover:text-red-500 dark:hover:text-red-400 transition-all shadow-sm border border-slate-200 dark:border-slate-700"
+              title="Sign Out"
+            >
+              <LogOut className="w-5 h-5" />
+            </button>
+          </div>
+        </header>
+
+        {/* Error Message */}
+        <AnimatePresence>
+          {error && (
+            <motion.div 
+              initial={{ opacity: 0, y: -20 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -20 }}
+              className="mb-6 bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 text-red-600 dark:text-red-400 px-4 py-3 rounded-xl flex items-center justify-between"
+            >
+              <div className="flex items-center gap-2">
+                <AlertCircle className="w-5 h-5" />
+                <span className="text-sm font-medium">{error}</span>
+              </div>
+              <button onClick={() => setError(null)} className="text-red-400 dark:text-red-500 hover:text-red-600 dark:hover:text-red-400">
+                <XCircle className="w-5 h-5" />
+              </button>
+            </motion.div>
+          )}
+        </AnimatePresence>
+
+        {/* Admin: User Management */}
+        {user.role === 'admin' && (
+          <div className="bg-white dark:bg-slate-900 rounded-3xl p-4 sm:p-8 shadow-sm border border-slate-200 dark:border-slate-800">
+            <div className="flex items-center justify-between mb-6">
+              <div className="flex items-center gap-3">
+                <div className="p-2 bg-tora-blue/10 rounded-xl">
+                  <Shield className="w-5 h-5 text-tora-blue" />
+                </div>
+                <h3 className="text-xl font-bold text-tora-blue">User Management</h3>
+              </div>
+            </div>
+
+            {/* Add User Form */}
+            <div className="mb-8 p-6 bg-slate-50 dark:bg-slate-800/50 rounded-2xl border border-slate-100 dark:border-slate-700">
+              <h4 className="text-sm font-bold text-tora-blue uppercase tracking-widest mb-4">Add New Staff Member</h4>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 items-end">
+                <div className="space-y-2">
+                  <label className="text-[10px] uppercase tracking-widest text-tora-blue font-bold px-1 opacity-70">Full Name</label>
+                  <input 
+                    type="text" 
+                    value={newUserName}
+                    onChange={(e) => setNewUserName(e.target.value)}
+                    className="w-full bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-4 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-tora-blue/20 dark:text-white"
+                    placeholder="John Doe"
+                  />
+                </div>
+                <div className="space-y-2">
+                  <label className="text-[10px] uppercase tracking-widest text-tora-blue font-bold px-1 opacity-70">Employee Number</label>
+                  <input 
+                    type="text" 
+                    value={newUserEmpNum}
+                    onChange={(e) => setNewUserEmpNum(e.target.value)}
+                    className="w-full bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-4 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-tora-blue/20 dark:text-white"
+                    placeholder="80012345"
+                  />
+                </div>
+              </div>
+              <button 
+                onClick={handleAddUser}
+                className="mt-4 w-full sm:w-auto bg-tora-blue text-white px-8 py-2 rounded-xl text-[10px] font-bold uppercase tracking-widest hover:bg-opacity-90 transition-all shadow-md shadow-tora-blue/20"
+              >
+                Add User
+              </button>
+            </div>
+
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="bg-slate-50/50 dark:bg-slate-800/50">
+                    <th className="px-6 py-4 text-[10px] font-bold uppercase tracking-widest text-tora-blue opacity-70">Name</th>
+                    <th className="px-6 py-4 text-[10px] font-bold uppercase tracking-widest text-tora-blue opacity-70">Emp #</th>
+                    <th className="px-6 py-4 text-[10px] font-bold uppercase tracking-widest text-tora-blue opacity-70">Role</th>
+                    <th className="px-6 py-4 text-[10px] font-bold uppercase tracking-widest text-tora-blue opacity-70">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                  {allUsers.map(u => (
+                    <tr key={u.id} className="hover:bg-slate-50/50 dark:hover:bg-slate-800/50 transition-colors">
+                      <td className="px-6 py-4 text-sm font-bold text-tora-blue">{u.name}</td>
+                      <td className="px-6 py-4 text-sm text-slate-500 dark:text-slate-400 font-mono">{u.employee_number}</td>
+                      <td className="px-6 py-4">
+                        <span className={cn(
+                          "text-[9px] font-bold uppercase tracking-widest px-2 py-1 rounded-full border",
+                          u.role === 'admin' ? "bg-purple-50 dark:bg-purple-900/20 text-purple-600 dark:text-purple-400 border-purple-100 dark:border-purple-800" :
+                          u.role === 'manager' ? "bg-emerald-50 dark:bg-emerald-900/20 text-emerald-600 dark:text-emerald-400 border-emerald-100 dark:border-emerald-800" :
+                          "bg-slate-50 dark:bg-slate-800 text-slate-500 dark:text-slate-400 border-slate-100 dark:border-slate-700"
+                        )}>
+                          {u.role}
+                        </span>
+                      </td>
+                      <td className="px-6 py-4">
+                        <div className="flex items-center gap-3">
+                          {u.role === 'employee' ? (
+                            <button 
+                              onClick={() => handleUpdateUserRole(u.id, 'manager')}
+                              className="text-[10px] font-bold uppercase tracking-widest text-emerald-600 dark:text-emerald-400 hover:underline"
+                            >
+                              Promote
+                            </button>
+                          ) : u.role === 'manager' ? (
+                            <button 
+                              onClick={() => handleUpdateUserRole(u.id, 'employee')}
+                              className="text-[10px] font-bold uppercase tracking-widest text-tora-blue hover:underline"
+                            >
+                              Demote
+                            </button>
+                          ) : null}
+                          {u.role !== 'admin' && (
+                            confirmDeleteId === u.id ? (
+                              <div className="flex items-center gap-2">
+                                <button 
+                                  onClick={() => handleDeleteUser(u.id)}
+                                  className="text-[10px] font-bold uppercase tracking-widest text-red-600 bg-red-50 dark:bg-red-900/20 px-2 py-1 rounded hover:bg-red-100 dark:hover:bg-red-900/40"
+                                >
+                                  Confirm
+                                </button>
+                                <button 
+                                  onClick={() => setConfirmDeleteId(null)}
+                                  className="text-[10px] font-bold uppercase tracking-widest text-slate-400 dark:text-slate-500 hover:underline"
+                                >
+                                  Cancel
+                                </button>
+                              </div>
+                            ) : (
+                              <button 
+                                onClick={() => setConfirmDeleteId(u.id)}
+                                className="text-[10px] font-bold uppercase tracking-widest text-red-500 hover:underline"
+                              >
+                                Delete
+                              </button>
+                            )
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
+
+        {/* Manager/Admin: Team Requests */}
+        {(user.role === 'manager' || user.role === 'admin') && (
+          <div className="bg-white dark:bg-slate-900 rounded-3xl p-4 sm:p-8 shadow-sm border border-slate-200 dark:border-slate-800">
+            <div className="flex items-center gap-3 mb-6">
+              <div className="p-2 bg-tora-blue/10 rounded-xl">
+                <LayoutDashboard className="w-5 h-5 text-tora-blue" />
+              </div>
+              <h3 className="text-xl font-bold text-tora-blue">Team Requests</h3>
+            </div>
+            <div className="space-y-4">
+              {requests.filter(r => r.status === 'pending' && r.user_id !== user.id).map(req => (
+                <div key={req.id} className="flex flex-col sm:flex-row sm:items-center justify-between p-4 bg-slate-50 dark:bg-slate-800/50 rounded-2xl border border-slate-100 dark:border-slate-700 gap-4">
+                  <div className="space-y-1">
+                    <div className="flex items-center gap-2">
+                      <p className="text-sm font-bold text-tora-blue">{req.user_name}</p>
+                      <span className="text-[10px] font-mono text-slate-400 dark:text-slate-500">#{req.user_employee_number}</span>
+                    </div>
+                    <p className="text-xs font-medium text-slate-600 dark:text-slate-400">
+                      {format(parseISO(req.start_date), 'MMM d')} — {format(parseISO(req.end_date), 'MMM d')} ({req.total_hours.toFixed(1)}h {req.type})
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button 
+                      onClick={() => handleStatusChange(req.id, 'approved')}
+                      className="px-4 py-2 bg-tora-emerald text-white rounded-xl text-[10px] font-bold uppercase tracking-widest hover:bg-opacity-90 transition-all shadow-sm"
+                    >
+                      Approve
+                    </button>
+                    <button 
+                      onClick={() => handleStatusChange(req.id, 'declined')}
+                      className="px-4 py-2 bg-tora-red text-white rounded-xl text-[10px] font-bold uppercase tracking-widest hover:bg-opacity-90 transition-all shadow-sm"
+                    >
+                      Deny
+                    </button>
+                  </div>
+                </div>
+              ))}
+              {requests.filter(r => r.status === 'pending' && r.user_id !== user.id).length === 0 && (
+                <p className="text-center py-4 text-slate-400 dark:text-slate-600 text-sm font-medium">No pending team requests.</p>
+              )}
+            </div>
+          </div>
+        )}
+
+        {user.role !== 'admin' && (
+          <div className="grid grid-cols-1 gap-8">
+            {/* Booking Section */}
+          <div className="space-y-6">
+            <div className="bg-white dark:bg-slate-900 rounded-3xl p-4 sm:p-8 shadow-sm border border-slate-200 dark:border-slate-800">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6 sm:mb-8">
+                <div className="flex items-center gap-3">
+                  <div className="p-2 bg-tora-blue/10 rounded-xl">
+                    <CalendarIcon className="w-5 h-5 text-tora-blue" />
+                  </div>
+                  <h2 className="text-xl sm:text-2xl font-bold text-tora-blue">Book Time Off</h2>
+                </div>
+                <div className="flex items-center gap-1 bg-slate-100 dark:bg-slate-800 p-1 rounded-2xl w-fit">
+                  <button 
+                    onClick={() => setIsUnpaid(false)}
+                    className={cn(
+                      "px-4 sm:px-6 py-1.5 sm:py-2 rounded-xl text-[10px] sm:text-xs font-bold uppercase tracking-wider transition-all",
+                      !isUnpaid ? "bg-tora-blue text-white shadow-md" : "text-tora-blue dark:text-slate-400 hover:bg-slate-200 dark:hover:bg-slate-700"
+                    )}
+                  >
+                    Holiday
+                  </button>
+                  <button 
+                    onClick={() => setIsUnpaid(true)}
+                    className={cn(
+                      "px-4 sm:px-6 py-1.5 sm:py-2 rounded-xl text-[10px] sm:text-xs font-bold uppercase tracking-wider transition-all",
+                      isUnpaid ? "bg-tora-blue text-white shadow-md" : "text-tora-blue dark:text-slate-400 hover:bg-slate-200 dark:hover:bg-slate-700"
+                    )}
+                  >
+                    Unpaid
+                  </button>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-8 md:gap-12">
+                <div className="calendar-container bg-slate-50 dark:bg-slate-800/50 p-2 sm:p-4 rounded-3xl border border-slate-100 dark:border-slate-700 overflow-x-auto flex justify-center">
+                  <DayPicker
+                    mode="range"
+                    selected={selectedRange}
+                    onSelect={setSelectedRange}
+                    numberOfMonths={1}
+                    disabled={{ before: addWeeks(startOfDay(new Date()), 4) }}
+                    className="border-none m-0"
+                    modifiers={{
+                      bankHoliday: (date) => {
+                        const dateStr = format(date, 'yyyy-MM-dd');
+                        const isClosed = (
+                          dateStr.endsWith('-01-01') || 
+                          dateStr.endsWith('-12-25') || 
+                          dateStr.endsWith('-12-26') || 
+                          dateStr === '2025-04-20' || 
+                          dateStr === '2026-04-05' ||
+                          dateStr === '2027-03-28' ||
+                          dateStr === '2028-04-16' ||
+                          dateStr === '2029-04-01'
+                        );
+                        return !isClosed && bankHolidays.some(bh => isSameDay(parseISO(bh.date), date));
+                      },
+                      closed: (date) => {
+                        const dateStr = format(date, 'yyyy-MM-dd');
+                        return (
+                          dateStr.endsWith('-01-01') || 
+                          dateStr.endsWith('-12-25') || 
+                          dateStr.endsWith('-12-26') || 
+                          dateStr === '2025-04-20' || 
+                          dateStr === '2026-04-05' ||
+                          dateStr === '2027-03-28' ||
+                          dateStr === '2028-04-16' ||
+                          dateStr === '2029-04-01'
+                        );
+                      }
+                    }}
+                    modifiersClassNames={{
+                      bankHoliday: "rdp-day_bankHoliday",
+                      closed: "bg-slate-200 dark:bg-slate-700 text-slate-400 dark:text-slate-500 font-bold line-through border-2 border-slate-300 dark:border-slate-600"
+                    }}
+                    styles={{
+                      day: { borderRadius: '8px', margin: '1px', width: '32px', height: '32px' },
+                      head_cell: { color: '#38BDF8', fontSize: '0.65rem', fontWeight: '700', textTransform: 'uppercase', letterSpacing: '0.05em' },
+                      table: { maxWidth: '100%' }
+                    }}
+                  />
+                </div>
+
+                <div className="flex flex-col justify-between space-y-6">
+                  <AnimatePresence mode="wait">
+                    {calculation ? (
+                      <motion.div 
+                        initial={{ opacity: 0, x: 20 }}
+                        animate={{ opacity: 1, x: 0 }}
+                        exit={{ opacity: 0, x: -20 }}
+                        className="space-y-6 p-6 bg-slate-50 dark:bg-slate-800/50 rounded-3xl border border-tora-blue/10"
+                      >
+                        <div className="flex items-start gap-4">
+                          <div className="bg-tora-blue/10 p-2 rounded-xl">
+                            <Info className="w-5 h-5 text-tora-blue" />
+                          </div>
+                          <div className="space-y-3">
+                            <p className="text-sm font-medium leading-relaxed text-slate-700 dark:text-slate-300">
+                              Booking <span className="text-tora-blue font-bold">{calculation.holidayDays} {isUnpaid ? 'unpaid' : 'holiday'} days</span> 
+                              {!isUnpaid && <span className="text-tora-blue font-bold"> ({calculation.totalHours.toFixed(1)} hours)</span>}
+                              {calculation.daysOff > 0 && <span> + <span className="font-bold text-slate-500 dark:text-slate-400">{calculation.daysOff} days off</span></span>}.
+                            </p>
+                            <div className="flex flex-wrap gap-2">
+                              <span className="px-2 py-1 bg-white dark:bg-slate-800 rounded-lg text-[10px] font-bold text-tora-blue uppercase border border-slate-200 dark:border-slate-700">5-in-7 Policy</span>
+                            </div>
+                          </div>
+                        </div>
+                        
+                        <button
+                          onClick={handleSubmit}
+                          disabled={submitting}
+                          className="w-full bg-tora-blue text-white py-4 rounded-2xl font-bold uppercase tracking-widest hover:bg-opacity-90 transition-all shadow-lg shadow-tora-blue/20 flex items-center justify-center gap-3 disabled:opacity-50 active:scale-[0.98]"
+                        >
+                          {submitting ? "Processing..." : "Submit Request"}
+                          {!submitting && <Plus className="w-5 h-5" />}
+                        </button>
+                      </motion.div>
+                    ) : (
+                      <div className="h-full flex flex-col items-center justify-center text-center p-8 border-2 border-dashed border-slate-200 dark:border-slate-800 rounded-3xl bg-slate-50/50 dark:bg-slate-800/20">
+                        <CalendarIcon className="w-12 h-12 text-slate-300 dark:text-slate-700 mb-4" />
+                        <p className="text-slate-400 dark:text-slate-600 font-medium">Select a date range on the calendar to begin your request.</p>
+                      </div>
+                    )}
+                  </AnimatePresence>
+                </div>
+              </div>
+            </div>
+
+            {/* My Requests List - REINTEGRATED */}
+            <div className="bg-white dark:bg-slate-900 rounded-3xl p-4 sm:p-8 shadow-sm border border-slate-200 dark:border-slate-800">
+              <div className="flex items-center justify-between mb-6">
+                <h3 className="text-xl font-bold text-tora-blue">My Requests</h3>
+                <span className="bg-tora-blue/10 text-tora-blue px-3 py-1 rounded-full text-[10px] font-bold uppercase tracking-wider">
+                  {requests.filter(r => r.user_id === user.id).length} Total
+                </span>
+              </div>
+              
+              <div className="space-y-4">
+                {requests.filter(r => r.user_id === user.id).map((req) => (
+                  <div 
+                    key={req.id} 
+                    className="flex flex-col sm:flex-row sm:items-center justify-between p-4 bg-slate-50 dark:bg-slate-800/50 rounded-2xl border border-slate-100 dark:border-slate-700 gap-4"
+                  >
+                    <div className="space-y-1">
+                      <div className="flex items-center gap-2">
+                        <span className={cn(
+                          "px-2 py-0.5 rounded-full text-[9px] font-bold uppercase tracking-wider",
+                          req.status === 'approved' ? "bg-tora-emerald text-white" :
+                          req.status === 'declined' ? "bg-tora-red text-white" :
+                          "bg-tora-orange text-white"
+                        )}>
+                          {req.status}
+                        </span>
+                        <span className="text-[10px] text-slate-400 dark:text-slate-500 font-bold font-mono">
+                          {format(parseISO(req.created_at), 'MMM d, HH:mm')}
+                        </span>
+                      </div>
+                      <p className="font-bold text-tora-blue">
+                        {format(parseISO(req.start_date), 'MMM d')} — {format(parseISO(req.end_date), 'MMM d')}
+                      </p>
+                      <p className="text-[10px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider">
+                        {req.type} • {req.total_hours.toFixed(1)} hours
+                      </p>
+                    </div>
+                    
+                    <button 
+                      onClick={() => handleCancel(req.id, req.status)}
+                      disabled={cancellingId === req.id}
+                      className="px-4 py-2 bg-white dark:bg-slate-800 text-tora-red border border-slate-200 dark:border-slate-700 rounded-xl text-[10px] font-bold uppercase tracking-widest hover:bg-tora-red hover:text-white transition-all shadow-sm disabled:opacity-50"
+                    >
+                      {cancellingId === req.id ? "Removing..." : "Cancel"}
+                    </button>
+                  </div>
+                ))}
+                
+                {requests.length === 0 && (
+                  <div className="text-center py-8 bg-slate-50/50 dark:bg-slate-800/20 rounded-xl border-2 border-dashed border-slate-200 dark:border-slate-800">
+                    <p className="text-slate-400 dark:text-slate-600 font-bold uppercase tracking-widest text-[10px]">No requests found.</p>
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+      </div>
+    </div>
+  );
+}
