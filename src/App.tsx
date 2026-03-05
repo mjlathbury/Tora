@@ -36,7 +36,7 @@ function cn(...inputs: ClassValue[]) {
 const ToraLogo = ({ className }: { className?: string }) => (
   <div className={cn("relative flex items-center justify-center overflow-hidden rounded-2xl", className)}>
     <img 
-      src="https://i.ibb.co/cP4DpMv/Tora.jpg" 
+      src="https://i.ibb.co/cP4DpMv/Tora.png" 
       alt="TORA Logo" 
       className="w-full h-full object-contain"
       referrerPolicy="no-referrer"
@@ -104,6 +104,23 @@ export default function App() {
   const [confirmCancelId, setConfirmCancelId] = useState<number | null>(null);
   const [allUsers, setAllUsers] = useState<User[]>([]);
   const [error, setError] = useState<string | null>(null);
+
+  const bookedDates = useMemo(() => {
+    if (!user) return [];
+    // Only disable dates for the current user's approved or pending requests
+    const userRequests = requests.filter(r => r.user_id === user.id && r.status !== 'declined');
+    const dates: Date[] = [];
+    userRequests.forEach(req => {
+      try {
+        const start = parseISO(req.start_date);
+        const end = parseISO(req.end_date);
+        eachDayOfInterval({ start, end }).forEach(date => dates.push(date));
+      } catch (e) {
+        console.error("Error parsing dates for bookedDates:", e);
+      }
+    });
+    return dates;
+  }, [user, requests]);
 
   const [userName, setUserName] = useState("");
   const [employeeNumber, setEmployeeNumber] = useState("");
@@ -523,7 +540,7 @@ export default function App() {
         {/* Header */}
         <header className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-white dark:bg-slate-900 p-4 sm:p-6 rounded-3xl shadow-sm border-b-4 border-tora-orange transition-all">
           <div className="flex items-center gap-4 sm:gap-6">
-            <div className="bg-slate-50 dark:bg-slate-800 p-2 rounded-2xl shadow-inner shrink-0 flex items-center justify-center w-16 h-16 sm:w-20 sm:h-20 overflow-hidden border border-slate-100 dark:border-slate-700">
+            <div className="bg-transparent p-2 rounded-2xl shrink-0 flex items-center justify-center w-16 h-16 sm:w-20 sm:h-20 overflow-hidden">
               <ToraLogo className="w-full h-full" />
             </div>
             <div className="min-w-0">
@@ -855,17 +872,22 @@ export default function App() {
                     selected={selectedRange}
                     onSelect={setSelectedRange}
                     numberOfMonths={1}
-                    disabled={{ before: addWeeks(startOfDay(new Date()), 4) }}
+                    disabled={[
+                      { before: addWeeks(startOfDay(new Date()), 4) },
+                      ...bookedDates
+                    ]}
                     className="m-0"
                     modifiers={{
                       bankHoliday: (date) => {
                         return !isClosedDay(date) && bankHolidays.some(bh => isSameDay(parseISO(bh.date), date));
                       },
-                      closed: (date) => isClosedDay(date)
+                      closed: (date) => isClosedDay(date),
+                      booked: (date) => bookedDates.some(bd => isSameDay(bd, date))
                     }}
                     modifiersClassNames={{
                       bankHoliday: "rdp-day_bankHoliday",
-                      closed: "rdp-day_closed"
+                      closed: "rdp-day_closed",
+                      booked: "rdp-day_booked"
                     }}
                   />
                 </div>
