@@ -9,6 +9,7 @@
   --color-tora-orange: #F59E0B;
   --color-tora-dark: #0F172A;
   --color-tora-red: #EF4444;
+  --color-tora-yellow: #FBBF24;
   --color-tora-emerald: #10B981;
   --color-tora-amber: #F59E0B;
 }
@@ -35,7 +36,7 @@
 
 /* Custom DayPicker Styles */
 .rdp {
-  --rdp-cell-size: 40px;
+  --rdp-cell-size: 44px;
   --rdp-accent-color: #38BDF8;
   --rdp-background-color: #f1f5f9;
   margin: 0;
@@ -46,50 +47,163 @@
   --rdp-accent-color: #38BDF8;
 }
 
-.rdp-day_selected, 
-.rdp-day_selected:focus-visible, 
-.rdp-day_selected:hover {
+.rdp-root {
+  display: flex;
+  justify-content: center;
+}
+
+.rdp-month {
+  width: 100%;
+}
+
+.rdp-nav {
+  position: relative;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 1.5rem;
+}
+
+.rdp-weekday {
+  color: #38BDF8;
+  font-size: 0.7rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  padding-bottom: 8px;
+}
+
+.rdp-button_next, .rdp-button_previous {
+  width: 32px;
+  height: 32px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 10px;
+  background: white;
+  border: 1px solid #e2e8f0;
+  color: #38BDF8;
+  transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.dark .rdp-button_next, .dark .rdp-button_previous {
+  background: #1e293b;
+  border-color: #334155;
+}
+
+.rdp-button_next:hover, .rdp-button_previous:hover {
+  background: #f8fafc;
+  border-color: #38BDF8;
+  transform: translateY(-1px);
+  box-shadow: 0 4px 12px rgba(56, 189, 248, 0.15);
+}
+
+.dark .rdp-button_next:hover, .dark .rdp-button_previous:hover {
+  background: #334155;
+}
+
+.rdp-caption_label {
+  font-size: 0.95rem;
+  font-weight: 800;
+  color: #0F172A;
+  text-transform: capitalize;
+  letter-spacing: -0.01em;
+}
+
+.dark .rdp-caption_label {
+  color: #f8fafc;
+}
+
+.rdp-selected, 
+.rdp-selected:focus-visible, 
+.rdp-selected:hover {
   background-color: var(--rdp-accent-color) !important;
   color: white !important;
 }
 
-.rdp-day_range_middle {
-  background-color: #e2e8f0 !important;
-  color: #0F172A !important;
+.rdp-range_middle {
+  background-color: rgba(56, 189, 248, 0.06) !important;
+  color: #38BDF8 !important;
   border-radius: 0 !important;
+  position: relative;
 }
 
-.dark .rdp-day_range_middle {
-  background-color: #334155 !important;
-  color: #f8fafc !important;
+.dark .rdp-range_middle {
+  background-color: rgba(56, 189, 248, 0.1) !important;
 }
 
-.rdp-day_range_start {
-  border-top-right-radius: 0 !important;
-  border-bottom-right-radius: 0 !important;
+.rdp-range_start {
+  border-radius: 12px 0 0 12px !important;
+  background-color: var(--rdp-accent-color) !important;
+  color: white !important;
+  box-shadow: 4px 0 15px rgba(56, 189, 248, 0.3);
+  position: relative;
+  z-index: 10;
 }
 
-.rdp-day_range_end {
-  border-top-left-radius: 0 !important;
-  border-bottom-left-radius: 0 !important;
+.rdp-range_end {
+  border-radius: 0 12px 12px 0 !important;
+  background-color: var(--rdp-accent-color) !important;
+  color: white !important;
+  box-shadow: -4px 0 15px rgba(56, 189, 248, 0.3);
+  position: relative;
+  z-index: 10;
 }
 
-.rdp-button:hover:not([disabled]):not(.rdp-day_selected) {
-  background-color: rgba(56, 189, 248, 0.1);
+/* If start and end are the same day */
+.rdp-range_start.rdp-range_end {
+  border-radius: 12px !important;
+  box-shadow: 0 4px 15px rgba(56, 189, 248, 0.3);
 }
 
-.dark .rdp-button:hover:not([disabled]):not(.rdp-day_selected) {
-  background-color: rgba(56, 189, 248, 0.2);
+.rdp-day_button {
+  width: 42px;
+  height: 42px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.9rem;
+  font-weight: 600;
+  transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+  border-radius: 12px;
+  margin: 1px;
+}
+
+.rdp-day_button:hover:not([disabled]):not(.rdp-selected) {
+  background-color: rgba(56, 189, 248, 0.08);
+  transform: scale(1.1);
+  z-index: 10;
+}
+
+.dark .rdp-day_button:hover:not([disabled]):not(.rdp-selected) {
+  background-color: rgba(56, 189, 248, 0.15);
 }
 
 .rdp-day_bankHoliday {
-  background-color: rgba(245, 158, 11, 0.1) !important;
+  background-color: rgba(245, 158, 11, 0.03) !important;
   color: #F59E0B !important;
   font-weight: 700 !important;
-  border: 1px solid rgba(245, 158, 11, 0.3) !important;
+  border: 1px dashed rgba(245, 158, 11, 0.3) !important;
+  border-radius: 12px !important;
 }
 
 .dark .rdp-day_bankHoliday {
-  background-color: rgba(245, 158, 11, 0.2) !important;
+  background-color: rgba(245, 158, 11, 0.08) !important;
   border-color: rgba(245, 158, 11, 0.4) !important;
+}
+
+.rdp-day_closed {
+  background-color: #f1f5f9 !important;
+  color: #94a3b8 !important;
+  font-weight: 700 !important;
+  text-decoration: line-through;
+  border: 1px solid #e2e8f0 !important;
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.dark .rdp-day_closed {
+  background-color: #1e293b !important;
+  color: #475569 !important;
+  border-color: #334155 !important;
 }

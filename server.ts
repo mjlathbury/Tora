@@ -55,6 +55,7 @@ db.exec(`
     type TEXT CHECK(type IN ('holiday', 'unpaid')) DEFAULT 'holiday',
     status TEXT CHECK(status IN ('pending', 'approved', 'declined')) DEFAULT 'pending',
     total_hours REAL NOT NULL,
+    reason TEXT,
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
     FOREIGN KEY(user_id) REFERENCES users(id)
   );
@@ -150,6 +151,12 @@ async function startServer() {
     console.error("Cleanup error (ignoring):", err);
   }
 
+  // Migration: Add reason column if it doesn't exist
+  const lrColumns = db.prepare("PRAGMA table_info(leave_requests)").all() as any[];
+  if (!lrColumns.some(c => c.name === 'reason')) {
+    db.exec("ALTER TABLE leave_requests ADD COLUMN reason TEXT;");
+  }
+
   // API Routes
   app.post("/api/login", (req, res) => {
     const { name, employee_number } = req.body;
@@ -222,7 +229,7 @@ async function startServer() {
   });
 
   app.post("/api/leave-requests", (req, res) => {
-    const { user_id, start_date, end_date, type } = req.body;
+    const { user_id, start_date, end_date, type, reason } = req.body;
     
     const user = db.prepare("SELECT * FROM users WHERE id = ?").get(user_id) as any;
     if (!user) return res.status(404).json({ error: "User not found" });
@@ -269,9 +276,9 @@ async function startServer() {
     }
 
     const result = db.prepare(`
-      INSERT INTO leave_requests (user_id, start_date, end_date, type, status, total_hours)
-      VALUES (?, ?, ?, ?, ?, ?)
-    `).run(user_id, start_date, end_date, type, 'pending', totalHours);
+      INSERT INTO leave_requests (user_id, start_date, end_date, type, status, total_hours, reason)
+      VALUES (?, ?, ?, ?, ?, ?, ?)
+    `).run(user_id, start_date, end_date, type, 'pending', totalHours, reason);
 
     // Deduct immediately on creation as per user request
     if (type === 'holiday') {

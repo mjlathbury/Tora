@@ -6,8 +6,6 @@ import {
   XCircle, 
   AlertCircle, 
   Plus, 
-  ChevronLeft, 
-  ChevronRight,
   Info,
   Sun,
   Moon,
@@ -18,25 +16,15 @@ import {
 } from "lucide-react";
 import { 
   format, 
-  isWeekend, 
   eachDayOfInterval, 
   isSameDay, 
   parseISO, 
-  addMonths, 
-  subMonths,
-  startOfMonth,
-  endOfMonth,
-  startOfWeek,
-  endOfWeek,
-  isSameMonth,
-  isToday,
-  addDays,
-  addWeeks,
+  addWeeks, 
   isBefore,
   startOfDay
 } from "date-fns";
 import { DayPicker, DateRange } from "react-day-picker";
-import "react-day-picker/dist/style.css";
+import "react-day-picker/style.css";
 import { motion, AnimatePresence } from "motion/react";
 import { clsx, type ClassValue } from "clsx";
 import { twMerge } from "tailwind-merge";
@@ -46,22 +34,14 @@ function cn(...inputs: ClassValue[]) {
 }
 
 const ToraLogo = ({ className }: { className?: string }) => (
-  <svg viewBox="0 0 100 100" className={cn("w-10 h-10", className)} fill="none" xmlns="http://www.w3.org/2000/svg">
-    <path 
-      d="M25 25C25 25 35 20 50 45V85" 
-      stroke="#38BDF8" 
-      strokeWidth="12" 
-      strokeLinecap="round" 
-      strokeLinejoin="round"
+  <div className={cn("relative flex items-center justify-center overflow-hidden rounded-2xl", className)}>
+    <img 
+      src="https://i.ibb.co/cP4DpMv/Tora.jpg" 
+      alt="TORA Logo" 
+      className="w-full h-full object-contain"
+      referrerPolicy="no-referrer"
     />
-    <path 
-      d="M75 25C75 25 65 20 50 45V85" 
-      stroke="#F59E0B" 
-      strokeWidth="12" 
-      strokeLinecap="round" 
-      strokeLinejoin="round"
-    />
-  </svg>
+  </div>
 );
 
 interface User {
@@ -86,6 +66,7 @@ interface LeaveRequest {
   type: 'holiday' | 'unpaid';
   status: 'pending' | 'approved' | 'declined';
   total_hours: number;
+  reason?: string;
   created_at: string;
 }
 
@@ -95,16 +76,32 @@ interface BankHoliday {
   name: string;
 }
 
+const isClosedDay = (date: Date) => {
+  const dateStr = format(date, 'yyyy-MM-dd');
+  return (
+    dateStr.endsWith('-01-01') || // New Year's Day
+    dateStr.endsWith('-12-25') || // Christmas
+    dateStr.endsWith('-12-26') || // Boxing Day
+    dateStr === '2025-04-20' ||   // Easter Sunday 2025
+    dateStr === '2026-04-05' ||   // Easter Sunday 2026
+    dateStr === '2027-03-28' ||   // Easter Sunday 2027
+    dateStr === '2028-04-16' ||   // Easter Sunday 2028
+    dateStr === '2029-04-01'      // Easter Sunday 2029
+  );
+};
+
 export default function App() {
   const [user, setUser] = useState<User | null>(null);
   const [requests, setRequests] = useState<LeaveRequest[]>([]);
   const [bankHolidays, setBankHolidays] = useState<BankHoliday[]>([]);
   const [selectedRange, setSelectedRange] = useState<DateRange | undefined>();
   const [isUnpaid, setIsUnpaid] = useState(false);
+  const [reason, setReason] = useState("");
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [cancellingId, setCancellingId] = useState<number | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<number | null>(null);
+  const [confirmCancelId, setConfirmCancelId] = useState<number | null>(null);
   const [allUsers, setAllUsers] = useState<User[]>([]);
   const [error, setError] = useState<string | null>(null);
 
@@ -338,21 +335,10 @@ export default function App() {
     let totalHours = 0;
 
     interval.forEach((day, index) => {
-      const dateStr = format(day, 'yyyy-MM-dd');
-      const isClosedDay = (
-        (dateStr.endsWith('-01-01')) || // New Year's Day
-        (dateStr.endsWith('-12-25')) || // Christmas
-        (dateStr.endsWith('-12-26')) || // Boxing Day
-        (dateStr === '2025-04-20') ||   // Easter Sunday 2025
-        (dateStr === '2026-04-05') ||   // Easter Sunday 2026
-        (dateStr === '2027-03-28') ||   // Easter Sunday 2027
-        (dateStr === '2028-04-16') ||   // Easter Sunday 2028
-        (dateStr === '2029-04-01')      // Easter Sunday 2029
-      );
-
+      const isClosed = isClosedDay(day);
       const isHolidayDay = (index % 7) < 5;
 
-      if (isClosedDay) {
+      if (isClosed) {
         // Closed days are always 0 hours
       } else if (isHolidayDay) {
         holidayDays++;
@@ -385,11 +371,13 @@ export default function App() {
           user_id: user.id,
           start_date: format(selectedRange.from, 'yyyy-MM-dd'),
           end_date: format(selectedRange.to, 'yyyy-MM-dd'),
-          type: isUnpaid ? 'unpaid' : 'holiday'
+          type: isUnpaid ? 'unpaid' : 'holiday',
+          reason: reason
         })
       });
       if (res.ok) {
         setSelectedRange(undefined);
+        setReason("");
         fetchData(user.id);
       } else {
         const err = await res.json();
@@ -424,6 +412,15 @@ export default function App() {
   };
 
   const handleCancel = async (id: number, status: string) => {
+    if (confirmCancelId !== id) {
+      setConfirmCancelId(id);
+      setTimeout(() => {
+        setConfirmCancelId(currentId => currentId === id ? null : currentId);
+      }, 3000);
+      return;
+    }
+
+    setConfirmCancelId(null);
     // Optimistic update
     const previousRequests = [...requests];
     setRequests(requests.filter(req => req.id !== id));
@@ -475,7 +472,6 @@ export default function App() {
             <div className="mx-auto flex justify-center">
               <ToraLogo className="w-24 h-24 drop-shadow-xl" />
             </div>
-            <h1 className="text-4xl font-black text-tora-blue tracking-tighter uppercase italic">TORA</h1>
             <p className="text-slate-500 dark:text-slate-400 font-medium">Manage your time off with precision</p>
           </div>
 
@@ -531,7 +527,6 @@ export default function App() {
               <ToraLogo className="w-full h-full" />
             </div>
             <div className="min-w-0">
-              <h1 className="text-2xl sm:text-3xl md:text-4xl font-black tracking-tighter text-tora-blue italic uppercase">TORA</h1>
               <p className="text-slate-500 dark:text-slate-400 font-medium text-xs sm:text-sm mt-0.5 truncate">Welcome back, {user.name}</p>
             </div>
           </div>
@@ -705,7 +700,8 @@ export default function App() {
 
         {/* Manager/Admin: Team Requests */}
         {(user.role === 'manager' || user.role === 'admin') && (
-          <div className="bg-white dark:bg-slate-900 rounded-3xl p-4 sm:p-8 shadow-sm border border-slate-200 dark:border-slate-800">
+          <>
+            <div className="bg-white dark:bg-slate-900 rounded-3xl p-4 sm:p-8 shadow-sm border border-slate-200 dark:border-slate-800">
             <div className="flex items-center gap-3 mb-6">
               <div className="p-2 bg-tora-blue/10 rounded-xl">
                 <LayoutDashboard className="w-5 h-5 text-tora-blue" />
@@ -723,6 +719,15 @@ export default function App() {
                     <p className="text-xs font-medium text-slate-600 dark:text-slate-400">
                       {format(parseISO(req.start_date), 'MMM d')} — {format(parseISO(req.end_date), 'MMM d')} ({req.total_hours.toFixed(1)}h {req.type})
                     </p>
+                    <div className="flex items-center gap-1.5 text-[10px] text-slate-400 dark:text-slate-500">
+                      <Clock className="w-3 h-3" />
+                      <span>Submitted: {format(parseISO(req.created_at), 'MMM d, yyyy HH:mm')}</span>
+                    </div>
+                    {req.reason && (
+                      <p className="text-[11px] italic text-slate-500 dark:text-slate-500 bg-slate-100 dark:bg-slate-900/50 p-2 rounded-lg mt-2 border-l-2 border-tora-blue">
+                        "{req.reason}"
+                      </p>
+                    )}
                   </div>
                   <div className="flex items-center gap-2">
                     <button 
@@ -745,6 +750,68 @@ export default function App() {
               )}
             </div>
           </div>
+
+          {/* Manager/Admin: All Team Activity */}
+          <div className="bg-white dark:bg-slate-900 rounded-3xl p-4 sm:p-8 shadow-sm border border-slate-200 dark:border-slate-800 mt-8">
+            <div className="flex items-center justify-between mb-6">
+              <div className="flex items-center gap-3">
+                <div className="p-2 bg-tora-blue/10 rounded-xl">
+                  <Clock className="w-5 h-5 text-tora-blue" />
+                </div>
+                <h3 className="text-xl font-bold text-tora-blue">Recent Team Activity</h3>
+              </div>
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="bg-slate-50/50 dark:bg-slate-800/50">
+                    <th className="px-4 py-3 text-[10px] font-bold uppercase tracking-widest text-tora-blue opacity-70">Staff</th>
+                    <th className="px-4 py-3 text-[10px] font-bold uppercase tracking-widest text-tora-blue opacity-70">Dates</th>
+                    <th className="px-4 py-3 text-[10px] font-bold uppercase tracking-widest text-tora-blue opacity-70">Type</th>
+                    <th className="px-4 py-3 text-[10px] font-bold uppercase tracking-widest text-tora-blue opacity-70">Status</th>
+                    <th className="px-4 py-3 text-[10px] font-bold uppercase tracking-widest text-tora-blue opacity-70">Submitted At</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                  {requests.filter(r => r.user_id !== user.id).slice(0, 10).map(req => (
+                    <tr key={req.id} className="hover:bg-slate-50/50 dark:hover:bg-slate-800/50 transition-colors">
+                      <td className="px-4 py-3">
+                        <p className="text-xs font-bold text-tora-blue">{req.user_name}</p>
+                        <p className="text-[9px] text-slate-400 font-mono">#{req.user_employee_number}</p>
+                      </td>
+                      <td className="px-4 py-3 text-xs text-slate-600 dark:text-slate-400">
+                        {format(parseISO(req.start_date), 'MMM d')} - {format(parseISO(req.end_date), 'MMM d')}
+                      </td>
+                      <td className="px-4 py-3 text-[10px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider">
+                        {req.type}
+                      </td>
+                      <td className="px-4 py-3">
+                        <span className={cn(
+                          "text-[9px] font-bold uppercase tracking-widest px-2 py-0.5 rounded-full border",
+                          req.status === 'approved' ? "bg-emerald-50 dark:bg-emerald-900/20 text-emerald-600 dark:text-emerald-400 border-emerald-100 dark:border-emerald-800" :
+                          req.status === 'declined' ? "bg-red-50 dark:bg-red-900/20 text-red-600 dark:text-red-400 border-red-100 dark:border-red-800" :
+                          "bg-amber-50 dark:bg-amber-900/20 text-amber-600 dark:text-amber-400 border-amber-100 dark:border-amber-800"
+                        )}>
+                          {req.status}
+                        </span>
+                      </td>
+                      <td className="px-4 py-3 text-[10px] text-slate-400 dark:text-slate-500 font-mono">
+                        {format(parseISO(req.created_at), 'MMM d, HH:mm')}
+                      </td>
+                    </tr>
+                  ))}
+                  {requests.filter(r => r.user_id !== user.id).length === 0 && (
+                    <tr>
+                      <td colSpan={5} className="px-4 py-8 text-center text-slate-400 dark:text-slate-600 text-sm font-medium italic">
+                        No team activity recorded yet.
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+          </>
         )}
 
         {user.role !== 'admin' && (
@@ -782,56 +849,38 @@ export default function App() {
               </div>
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-8 md:gap-12">
-                <div className="calendar-container bg-slate-50 dark:bg-slate-800/50 p-2 sm:p-4 rounded-3xl border border-slate-100 dark:border-slate-700 overflow-x-auto flex justify-center">
+                <div className="calendar-container bg-white dark:bg-slate-900 p-4 sm:p-6 rounded-3xl border border-slate-200 dark:border-slate-800 shadow-sm flex justify-center">
                   <DayPicker
                     mode="range"
                     selected={selectedRange}
                     onSelect={setSelectedRange}
                     numberOfMonths={1}
                     disabled={{ before: addWeeks(startOfDay(new Date()), 4) }}
-                    className="border-none m-0"
+                    className="m-0"
                     modifiers={{
                       bankHoliday: (date) => {
-                        const dateStr = format(date, 'yyyy-MM-dd');
-                        const isClosed = (
-                          dateStr.endsWith('-01-01') || 
-                          dateStr.endsWith('-12-25') || 
-                          dateStr.endsWith('-12-26') || 
-                          dateStr === '2025-04-20' || 
-                          dateStr === '2026-04-05' ||
-                          dateStr === '2027-03-28' ||
-                          dateStr === '2028-04-16' ||
-                          dateStr === '2029-04-01'
-                        );
-                        return !isClosed && bankHolidays.some(bh => isSameDay(parseISO(bh.date), date));
+                        return !isClosedDay(date) && bankHolidays.some(bh => isSameDay(parseISO(bh.date), date));
                       },
-                      closed: (date) => {
-                        const dateStr = format(date, 'yyyy-MM-dd');
-                        return (
-                          dateStr.endsWith('-01-01') || 
-                          dateStr.endsWith('-12-25') || 
-                          dateStr.endsWith('-12-26') || 
-                          dateStr === '2025-04-20' || 
-                          dateStr === '2026-04-05' ||
-                          dateStr === '2027-03-28' ||
-                          dateStr === '2028-04-16' ||
-                          dateStr === '2029-04-01'
-                        );
-                      }
+                      closed: (date) => isClosedDay(date)
                     }}
                     modifiersClassNames={{
                       bankHoliday: "rdp-day_bankHoliday",
-                      closed: "bg-slate-200 dark:bg-slate-700 text-slate-400 dark:text-slate-500 font-bold line-through border-2 border-slate-300 dark:border-slate-600"
-                    }}
-                    styles={{
-                      day: { borderRadius: '8px', margin: '1px', width: '32px', height: '32px' },
-                      head_cell: { color: '#38BDF8', fontSize: '0.65rem', fontWeight: '700', textTransform: 'uppercase', letterSpacing: '0.05em' },
-                      table: { maxWidth: '100%' }
+                      closed: "rdp-day_closed"
                     }}
                   />
                 </div>
 
                 <div className="flex flex-col justify-between space-y-6">
+                  <div className="space-y-4">
+                    <label className="text-[10px] uppercase tracking-widest text-tora-blue font-bold px-1 opacity-70">Reason for Request (Optional)</label>
+                    <textarea 
+                      value={reason}
+                      onChange={(e) => setReason(e.target.value)}
+                      placeholder="e.g. Family wedding, mental health day, etc."
+                      className="w-full bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700 rounded-2xl px-4 py-3 text-sm focus:outline-none focus:ring-2 focus:ring-tora-blue/20 dark:text-white min-h-[100px] resize-none"
+                    />
+                  </div>
+
                   <AnimatePresence mode="wait">
                     {calculation ? (
                       <motion.div 
@@ -911,14 +960,22 @@ export default function App() {
                       <p className="text-[10px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider">
                         {req.type} • {req.total_hours.toFixed(1)} hours
                       </p>
+                      {req.reason && (
+                        <p className="text-[10px] italic text-slate-500 dark:text-slate-500 mt-1 line-clamp-1">"{req.reason}"</p>
+                      )}
                     </div>
                     
                     <button 
                       onClick={() => handleCancel(req.id, req.status)}
                       disabled={cancellingId === req.id}
-                      className="px-4 py-2 bg-white dark:bg-slate-800 text-tora-red border border-slate-200 dark:border-slate-700 rounded-xl text-[10px] font-bold uppercase tracking-widest hover:bg-tora-red hover:text-white transition-all shadow-sm disabled:opacity-50"
+                      className={cn(
+                        "px-4 py-2 rounded-xl text-[10px] font-bold uppercase tracking-widest transition-all shadow-sm disabled:opacity-50",
+                        confirmCancelId === req.id 
+                          ? "bg-tora-red text-white border-tora-red" 
+                          : "bg-white dark:bg-slate-800 text-tora-red border border-slate-200 dark:border-slate-700 hover:bg-tora-red hover:text-white"
+                      )}
                     >
-                      {cancellingId === req.id ? "Removing..." : "Cancel"}
+                      {cancellingId === req.id ? "Removing..." : confirmCancelId === req.id ? "Confirm?" : "Cancel"}
                     </button>
                   </div>
                 ))}
