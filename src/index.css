@@ -56,12 +56,18 @@
   width: 100%;
 }
 
-.rdp-nav {
-  position: relative;
+.rdp-month_caption {
   display: flex;
   justify-content: space-between;
   align-items: center;
   margin-bottom: 1.5rem;
+  width: 100%;
+}
+
+.rdp-nav {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
 }
 
 .rdp-weekday {
@@ -80,15 +86,15 @@
   align-items: center;
   justify-content: center;
   border-radius: 10px;
-  background: white;
+  background: #f8fafc;
   border: 1px solid #e2e8f0;
   color: #38BDF8;
   transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
 }
 
 .dark .rdp-button_next, .dark .rdp-button_previous {
-  background: #1e293b;
-  border-color: #334155;
+  background: #0f172a;
+  border-color: #1e293b;
 }
 
 .rdp-button_next:hover, .rdp-button_previous:hover {
@@ -117,44 +123,58 @@
 .rdp-selected, 
 .rdp-selected:focus-visible, 
 .rdp-selected:hover {
-  background-color: var(--rdp-accent-color) !important;
   color: white !important;
 }
 
-.rdp-range_middle {
-  background-color: rgba(56, 189, 248, 0.12) !important;
+/* Range Connector - Light Blue Bridge */
+.rdp-day:has(.rdp-range_middle) {
+  background-color: rgba(56, 189, 248, 0.15) !important;
+}
+
+.dark .rdp-day:has(.rdp-range_middle) {
+  background-color: rgba(56, 189, 248, 0.25) !important;
+}
+
+/* Range Start Connector - Bridge from center to right */
+.rdp-day:has(.rdp-range_start):not(:has(.rdp-range_end)) {
+  background: linear-gradient(to right, transparent 50%, rgba(56, 189, 248, 0.15) 50%) !important;
+}
+
+.dark .rdp-day:has(.rdp-range_start):not(:has(.rdp-range_end)) {
+  background: linear-gradient(to right, transparent 50%, rgba(56, 189, 248, 0.25) 50%) !important;
+}
+
+/* Range End Connector - Bridge from center to left */
+.rdp-day:has(.rdp-range_end):not(:has(.rdp-range_start)) {
+  background: linear-gradient(to left, transparent 50%, rgba(56, 189, 248, 0.15) 50%) !important;
+}
+
+.dark .rdp-day:has(.rdp-range_end):not(:has(.rdp-range_start)) {
+  background: linear-gradient(to left, transparent 50%, rgba(56, 189, 248, 0.25) 50%) !important;
+}
+
+/* The actual day marker - Solid Blue for Start and End */
+.rdp-selected .rdp-day_button {
+  background-color: var(--rdp-accent-color) !important;
+  color: white !important;
+  border-radius: 12px !important;
+  box-shadow: 0 4px 15px rgba(56, 189, 248, 0.3);
+  position: relative;
+  z-index: 20;
+}
+
+/* Middle days - Transparent button to show the bridge, blue text */
+.rdp-range_middle .rdp-day_button {
+  background-color: transparent !important;
   color: #38BDF8 !important;
-  border-radius: 0 !important;
-  position: relative;
-  z-index: 5;
-}
-
-.dark .rdp-range_middle {
-  background-color: rgba(56, 189, 248, 0.2) !important;
-}
-
-.rdp-range_start {
-  border-radius: 12px !important;
-  background-color: var(--rdp-accent-color) !important;
-  color: white !important;
-  box-shadow: 0 4px 15px rgba(56, 189, 248, 0.3);
-  position: relative;
+  box-shadow: none !important;
   z-index: 10;
 }
 
-.rdp-range_end {
-  border-radius: 12px !important;
-  background-color: var(--rdp-accent-color) !important;
-  color: white !important;
-  box-shadow: 0 4px 15px rgba(56, 189, 248, 0.3);
-  position: relative;
-  z-index: 10;
-}
-
-/* If start and end are the same day */
-.rdp-range_start.rdp-range_end {
-  border-radius: 12px !important;
-  box-shadow: 0 4px 15px rgba(56, 189, 248, 0.3);
+/* Hide default library range styles that cause the "half-and-half" look */
+.rdp-range_start, .rdp-range_end, .rdp-range_middle {
+  background-color: transparent !important;
+  background-image: none !important;
 }
 
 .rdp-day_button {
@@ -167,10 +187,11 @@
   font-weight: 600;
   transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
   border-radius: 12px;
-  margin: 1px;
-  background: transparent !important;
+  margin: 0;
+  background: transparent;
   border: none;
   cursor: pointer;
+  position: relative;
 }
 
 .rdp-day_button:hover:not([disabled]):not(.rdp-selected) {
@@ -197,19 +218,19 @@
 }
 
 .rdp-day_closed {
-  background-color: #f1f5f9 !important;
+  background-color: rgba(148, 163, 184, 0.05) !important;
   color: #94a3b8 !important;
   font-weight: 700 !important;
   text-decoration: line-through;
-  border: 1px solid #e2e8f0 !important;
+  border: 1px solid rgba(226, 232, 240, 0.5) !important;
   opacity: 0.6;
   cursor: not-allowed;
 }
 
 .dark .rdp-day_closed {
-  background-color: #1e293b !important;
+  background-color: rgba(71, 85, 105, 0.1) !important;
   color: #475569 !important;
-  border-color: #334155 !important;
+  border-color: rgba(51, 65, 85, 0.5) !important;
 }
 
 .rdp-day_booked {

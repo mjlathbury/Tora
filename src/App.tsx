@@ -12,7 +12,8 @@ import {
   LogOut,
   User as UserIcon,
   Shield,
-  LayoutDashboard
+  LayoutDashboard,
+  FileText
 } from "lucide-react";
 import { 
   format, 
@@ -21,7 +22,9 @@ import {
   parseISO, 
   addWeeks, 
   isBefore,
-  startOfDay
+  startOfDay,
+  addMonths,
+  startOfYear
 } from "date-fns";
 import { DayPicker, DateRange } from "react-day-picker";
 import "react-day-picker/style.css";
@@ -36,7 +39,7 @@ function cn(...inputs: ClassValue[]) {
 const ToraLogo = ({ className }: { className?: string }) => (
   <div className={cn("relative flex items-center justify-center overflow-hidden rounded-2xl", className)}>
     <img 
-      src="https://i.ibb.co/cP4DpMv/Tora.png" 
+      src="https://i.ibb.co/mrtNBW3z/IMG-20260306-112607.jpg" 
       alt="TORA Logo" 
       className="w-full h-full object-contain"
       referrerPolicy="no-referrer"
@@ -53,7 +56,7 @@ interface User {
   contract_hours_per_week: number;
   entitlement_weeks: number;
   carry_over_hours: number;
-  current_year_bank: number;
+  balances: { [year: string]: number };
 }
 
 interface LeaveRequest {
@@ -132,6 +135,7 @@ export default function App() {
   const [confirmCancelId, setConfirmCancelId] = useState<number | null>(null);
   const [allUsers, setAllUsers] = useState<User[]>([]);
   const [error, setError] = useState<string | null>(null);
+  const [selectedYear, setSelectedYear] = useState<number>(new Date().getFullYear());
 
   const bookedDates = useMemo(() => {
     if (!user) return [];
@@ -155,6 +159,7 @@ export default function App() {
 
   const [newUserName, setNewUserName] = useState("");
   const [newUserEmpNum, setNewUserEmpNum] = useState("");
+  const [newUserContractHours, setNewUserContractHours] = useState<number>(40);
   const [theme, setTheme] = useState<'light' | 'dark'>(() => {
     if (typeof window !== 'undefined') {
       return localStorage.getItem('tora_theme') as 'light' | 'dark' || 'light';
@@ -189,10 +194,38 @@ export default function App() {
           contract_hours_per_week: 40,
           entitlement_weeks: 5.6,
           carry_over_hours: 0,
-          current_year_bank: 999
+          balances: {
+            [new Date().getFullYear().toString()]: 999,
+            [(new Date().getFullYear() + 1).toString()]: 999
+          }
         }
       ];
       localStorage.setItem(STORAGE_KEYS.USERS, JSON.stringify(initialUsers));
+    } else {
+      // Migration for old users
+      try {
+        const users: User[] = JSON.parse(localStorage.getItem(STORAGE_KEYS.USERS) || '[]');
+        let migrated = false;
+        const updatedUsers = users.map(u => {
+          if (!u.balances) {
+            migrated = true;
+            const currentYear = new Date().getFullYear();
+            return {
+              ...u,
+              balances: {
+                [currentYear.toString()]: (u as any).current_year_bank || (u.contract_hours_per_week * u.entitlement_weeks),
+                [(currentYear + 1).toString()]: u.contract_hours_per_week * u.entitlement_weeks
+              }
+            };
+          }
+          return u;
+        });
+        if (migrated) {
+          localStorage.setItem(STORAGE_KEYS.USERS, JSON.stringify(updatedUsers));
+        }
+      } catch (e) {
+        console.error("Migration error:", e);
+      }
     }
     
     if (!localStorage.getItem(STORAGE_KEYS.REQUESTS)) {
@@ -296,10 +329,13 @@ export default function App() {
         email: `${newUserEmpNum}@tora.com`,
         employee_number: newUserEmpNum,
         role: 'employee',
-        contract_hours_per_week: 40,
+        contract_hours_per_week: newUserContractHours,
         entitlement_weeks: 5.6,
         carry_over_hours: 0,
-        current_year_bank: 40 * 5.6
+        balances: {
+          [new Date().getFullYear().toString()]: newUserContractHours * 5.6,
+          [(new Date().getFullYear() + 1).toString()]: newUserContractHours * 5.6
+        }
       };
       
       const updatedUsers = [...users, newUser];
@@ -335,7 +371,10 @@ export default function App() {
             contract_hours_per_week: 40,
             entitlement_weeks: 5.6,
             carry_over_hours: 0,
-            current_year_bank: 999
+            balances: {
+              [new Date().getFullYear().toString()]: 999,
+              [(new Date().getFullYear() + 1).toString()]: 999
+            }
           };
           users.push(admin);
           localStorage.setItem(STORAGE_KEYS.USERS, JSON.stringify(users));
@@ -368,6 +407,30 @@ export default function App() {
     localStorage.removeItem("tora_user_id");
   };
 
+  const getRequestHoursByYear = (request: LeaveRequest, contractHours: number) => {
+    try {
+      const start = parseISO(request.start_date);
+      const end = parseISO(request.end_date);
+      const interval = eachDayOfInterval({ start, end });
+      const dailyHours = contractHours / 5;
+      const hoursByYear: { [year: string]: number } = {};
+
+      interval.forEach((day, index) => {
+        const isClosed = isClosedDay(day);
+        const isHolidayDay = (index % 7) < 5;
+        const year = day.getFullYear().toString();
+
+        if (!isClosed && isHolidayDay) {
+          hoursByYear[year] = (hoursByYear[year] || 0) + dailyHours;
+        }
+      });
+      return hoursByYear;
+    } catch (e) {
+      console.error("Error calculating request hours by year:", e);
+      return {};
+    }
+  };
+
   const calculation = useMemo(() => {
     if (!selectedRange?.from || !selectedRange?.to || !user) return null;
     
@@ -382,23 +445,33 @@ export default function App() {
     let daysOff = 0;
     let bhDays = 0;
     let totalHours = 0;
+    const hoursByYear: { [year: string]: number } = {};
 
     interval.forEach((day, index) => {
       const isClosed = isClosedDay(day);
       const isHolidayDay = (index % 7) < 5;
+      const year = day.getFullYear().toString();
 
       if (isClosed) {
         // Closed days are always 0 hours
       } else if (isHolidayDay) {
         holidayDays++;
-        totalHours += dailyHours;
+        const h = user.contract_hours_per_week / 5;
+        hoursByYear[year] = (hoursByYear[year] || 0) + h;
+        totalHours += h;
       } else {
         // These are the 2 "days off" in every 7 days
         daysOff++;
       }
     });
 
-    return { holidayDays, daysOff, bhDays, totalHours: isUnpaid ? 0 : totalHours };
+    return { 
+      holidayDays, 
+      daysOff, 
+      bhDays, 
+      totalHours: isUnpaid ? 0 : totalHours,
+      hoursByYear: isUnpaid ? {} : hoursByYear
+    };
   }, [selectedRange, user, bankHolidays, isUnpaid]);
 
   const handleSubmit = () => {
@@ -411,9 +484,14 @@ export default function App() {
       return;
     }
 
-    if (!isUnpaid && user.current_year_bank < calculation.totalHours) {
-      setError("Insufficient holiday balance.");
-      return;
+    if (!isUnpaid) {
+      for (const [year, hours] of Object.entries(calculation.hoursByYear)) {
+        const balance = user.balances[year] || 0;
+        if (balance < hours) {
+          setError(`Insufficient holiday balance for ${year}.`);
+          return;
+        }
+      }
     }
 
     setSubmitting(true);
@@ -440,9 +518,16 @@ export default function App() {
       
       // Deduct balance immediately if holiday
       if (!isUnpaid) {
-        const updatedUsers = users.map(u => 
-          u.id === user.id ? { ...u, current_year_bank: u.current_year_bank - calculation.totalHours } : u
-        );
+        const updatedUsers = users.map(u => {
+          if (u.id === user.id) {
+            const newBalances = { ...u.balances };
+            for (const [year, hours] of Object.entries(calculation.hoursByYear)) {
+              newBalances[year] = (newBalances[year] || 0) - hours;
+            }
+            return { ...u, balances: newBalances };
+          }
+          return u;
+        });
         localStorage.setItem(STORAGE_KEYS.USERS, JSON.stringify(updatedUsers));
       }
 
@@ -466,22 +551,41 @@ export default function App() {
       const request = requests.find(r => r.id === id);
       if (!request) return;
 
+      const targetUser = users.find(u => u.id === request.user_id);
+      if (!targetUser) return;
+
       // Handle balance refund/deduction if status changes from/to declined
       let updatedUsers = [...users];
       if (request.type === 'holiday') {
         const isCurrentlyActive = request.status === 'pending' || request.status === 'approved';
         const willBeActive = status === 'pending' || status === 'approved';
 
+        const requestHoursByYear = getRequestHoursByYear(request, targetUser.contract_hours_per_week);
+
         if (isCurrentlyActive && status === 'declined') {
           // Refund
-          updatedUsers = users.map(u => 
-            u.id === request.user_id ? { ...u, current_year_bank: u.current_year_bank + request.total_hours } : u
-          );
+          updatedUsers = users.map(u => {
+            if (u.id === request.user_id) {
+              const newBalances = { ...u.balances };
+              for (const [year, hours] of Object.entries(requestHoursByYear)) {
+                newBalances[year] = (newBalances[year] || 0) + hours;
+              }
+              return { ...u, balances: newBalances };
+            }
+            return u;
+          });
         } else if (request.status === 'declined' && willBeActive) {
           // Re-deduct
-          updatedUsers = users.map(u => 
-            u.id === request.user_id ? { ...u, current_year_bank: u.current_year_bank - request.total_hours } : u
-          );
+          updatedUsers = users.map(u => {
+            if (u.id === request.user_id) {
+              const newBalances = { ...u.balances };
+              for (const [year, hours] of Object.entries(requestHoursByYear)) {
+                newBalances[year] = (newBalances[year] || 0) - hours;
+              }
+              return { ...u, balances: newBalances };
+            }
+            return u;
+          });
         }
       }
 
@@ -518,12 +622,23 @@ export default function App() {
       const request = requests.find(r => r.id === id);
       if (!request) return;
 
+      const targetUser = users.find(u => u.id === request.user_id);
+      if (!targetUser) return;
+
       // Refund balance if not declined
       let updatedUsers = [...users];
       if (request.type === 'holiday' && request.status !== 'declined') {
-        updatedUsers = users.map(u => 
-          u.id === request.user_id ? { ...u, current_year_bank: u.current_year_bank + request.total_hours } : u
-        );
+        const requestHoursByYear = getRequestHoursByYear(request, targetUser.contract_hours_per_week);
+        updatedUsers = users.map(u => {
+          if (u.id === request.user_id) {
+            const newBalances = { ...u.balances };
+            for (const [year, hours] of Object.entries(requestHoursByYear)) {
+              newBalances[year] = (newBalances[year] || 0) + hours;
+            }
+            return { ...u, balances: newBalances };
+          }
+          return u;
+        });
       }
 
       const updatedRequests = requests.filter(r => r.id !== id);
@@ -615,7 +730,7 @@ export default function App() {
     <div className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 font-sans p-4 md:p-8 transition-colors duration-300">
       <div className="max-w-5xl mx-auto space-y-8">
         {/* Header */}
-        <header className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-white dark:bg-slate-900 p-4 sm:p-6 rounded-3xl shadow-sm border-b-4 border-tora-orange transition-all">
+        <header className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-white dark:bg-slate-900 p-4 sm:p-6 rounded-3xl shadow-xl border-b-4 border-tora-orange transition-all">
           <div className="flex items-center gap-4 sm:gap-6">
             <div className="bg-transparent p-2 rounded-2xl shrink-0 flex items-center justify-center w-16 h-16 sm:w-20 sm:h-20 overflow-hidden">
               <ToraLogo className="w-full h-full" />
@@ -634,9 +749,30 @@ export default function App() {
                 {theme === 'light' ? <Moon className="w-5 h-5" /> : <Sun className="w-5 h-5" />}
               </button>
               {user.role !== 'admin' && (
-                <div className="text-left sm:text-right px-2">
-                  <p className="text-[9px] sm:text-[10px] uppercase tracking-widest text-tora-blue font-bold opacity-70">Balance</p>
-                  <p className="text-2xl sm:text-3xl font-black text-tora-blue tracking-tight">{user.current_year_bank.toFixed(1)}<span className="text-xs ml-1 font-medium text-slate-400 dark:text-slate-500">hrs</span></p>
+                <div className="flex flex-col sm:flex-row items-center gap-4 px-2">
+                  <div className="flex items-center gap-1 bg-white dark:bg-slate-800 p-1 rounded-xl border border-slate-200 dark:border-slate-700 shadow-sm">
+                    {[new Date().getFullYear(), new Date().getFullYear() + 1].map(yr => (
+                      <button
+                        key={yr}
+                        onClick={() => setSelectedYear(yr)}
+                        className={cn(
+                          "px-3 py-1 rounded-lg text-[10px] font-bold transition-all",
+                          selectedYear === yr 
+                            ? "bg-tora-blue text-white shadow-sm" 
+                            : "text-slate-400 hover:text-tora-blue"
+                        )}
+                      >
+                        {yr}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="text-left sm:text-right">
+                    <p className="text-[9px] sm:text-[10px] uppercase tracking-widest text-tora-blue font-bold opacity-70">Balance ({selectedYear})</p>
+                    <p className="text-2xl sm:text-3xl font-black text-tora-blue tracking-tight">
+                      {Math.floor((user.balances[selectedYear.toString()] || 0) / (user.contract_hours_per_week / 5))}
+                      <span className="text-xs ml-1 font-medium text-slate-400 dark:text-slate-500">days</span>
+                    </p>
+                  </div>
                 </div>
               )}
             </div>
@@ -672,20 +808,18 @@ export default function App() {
 
         {/* Admin: User Management */}
         {user.role === 'admin' && (
-          <div className="bg-white dark:bg-slate-900 rounded-3xl p-4 sm:p-8 shadow-sm border border-slate-200 dark:border-slate-800">
-            <div className="flex items-center justify-between mb-6">
-              <div className="flex items-center gap-3">
-                <div className="p-2 bg-tora-blue/10 rounded-xl">
-                  <Shield className="w-5 h-5 text-tora-blue" />
-                </div>
-                <h3 className="text-xl font-bold text-tora-blue">User Management</h3>
+          <div className="bg-white dark:bg-slate-900 rounded-3xl p-4 sm:p-8 shadow-xl border border-slate-200 dark:border-slate-800">
+            <div className="flex items-center gap-3 mb-6">
+              <div className="p-2 bg-tora-blue/10 rounded-xl">
+                <Shield className="w-5 h-5 text-tora-blue" />
               </div>
+              <h3 className="text-xl font-bold text-tora-blue">User Management</h3>
             </div>
 
             {/* Add User Form */}
             <div className="mb-8 p-6 bg-slate-50 dark:bg-slate-800/50 rounded-2xl border border-slate-100 dark:border-slate-700">
               <h4 className="text-sm font-bold text-tora-blue uppercase tracking-widest mb-4">Add New Staff Member</h4>
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 items-end">
+              <div className="grid grid-cols-1 sm:grid-cols-4 gap-4 items-end">
                 <div className="space-y-2">
                   <label className="text-[10px] uppercase tracking-widest text-tora-blue font-bold px-1 opacity-70">Full Name</label>
                   <input 
@@ -706,6 +840,18 @@ export default function App() {
                     placeholder="80012345"
                   />
                 </div>
+                <div className="space-y-2">
+                  <label className="text-[10px] uppercase tracking-widest text-tora-blue font-bold px-1 opacity-70">Contract Hours</label>
+                  <select 
+                    value={newUserContractHours}
+                    onChange={(e) => setNewUserContractHours(Number(e.target.value))}
+                    className="w-full bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-4 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-tora-blue/20 dark:text-white"
+                  >
+                    {[10, 15, 20, 25, 30, 35, 40, 45, 48].map(h => (
+                      <option key={h} value={h}>{h} hours</option>
+                    ))}
+                  </select>
+                </div>
               </div>
               <button 
                 onClick={handleAddUser}
@@ -721,6 +867,8 @@ export default function App() {
                   <tr className="bg-slate-50/50 dark:bg-slate-800/50">
                     <th className="px-6 py-4 text-[10px] font-bold uppercase tracking-widest text-tora-blue opacity-70">Name</th>
                     <th className="px-6 py-4 text-[10px] font-bold uppercase tracking-widest text-tora-blue opacity-70">Emp #</th>
+                    <th className="px-6 py-4 text-[10px] font-bold uppercase tracking-widest text-tora-blue opacity-70">Contract</th>
+                    <th className="px-6 py-4 text-[10px] font-bold uppercase tracking-widest text-tora-blue opacity-70">Balances</th>
                     <th className="px-6 py-4 text-[10px] font-bold uppercase tracking-widest text-tora-blue opacity-70">Role</th>
                     <th className="px-6 py-4 text-[10px] font-bold uppercase tracking-widest text-tora-blue opacity-70">Actions</th>
                   </tr>
@@ -729,7 +877,25 @@ export default function App() {
                   {allUsers.map(u => (
                     <tr key={u.id} className="hover:bg-slate-50/50 dark:hover:bg-slate-800/50 transition-colors">
                       <td className="px-6 py-4 text-sm font-bold text-tora-blue">{u.name}</td>
-                      <td className="px-6 py-4 text-sm text-slate-500 dark:text-slate-400 font-mono">{u.employee_number}</td>
+                      <td className="px-6 py-4 text-sm text-slate-500 dark:text-slate-400 font-mono">
+                        {u.role === 'admin' ? '••••••••' : u.employee_number}
+                      </td>
+                      <td className="px-6 py-4 text-sm text-slate-500 dark:text-slate-400 font-mono">
+                        {u.contract_hours_per_week}h
+                      </td>
+                      <td className="px-6 py-4">
+                        <div className="flex flex-col gap-1">
+                          {u.role === 'admin' ? (
+                            <span className="text-[10px] font-mono text-slate-400 italic">N/A</span>
+                          ) : (
+                            Object.entries(u.balances || {}).map(([yr, bal]) => (
+                              <span key={yr} className="text-[10px] font-mono text-slate-500 dark:text-slate-400">
+                                {yr}: <span className="font-bold text-tora-blue">{bal.toFixed(1)}h</span>
+                              </span>
+                            ))
+                          )}
+                        </div>
+                      </td>
                       <td className="px-6 py-4">
                         <span className={cn(
                           "text-[9px] font-bold uppercase tracking-widest px-2 py-1 rounded-full border",
@@ -795,7 +961,7 @@ export default function App() {
         {/* Manager/Admin: Team Requests */}
         {(user.role === 'manager' || user.role === 'admin') && (
           <>
-            <div className="bg-white dark:bg-slate-900 rounded-3xl p-4 sm:p-8 shadow-sm border border-slate-200 dark:border-slate-800">
+            <div className="bg-white dark:bg-slate-900 rounded-3xl p-4 sm:p-8 shadow-xl border border-slate-200 dark:border-slate-800">
             <div className="flex items-center gap-3 mb-6">
               <div className="p-2 bg-tora-blue/10 rounded-xl">
                 <LayoutDashboard className="w-5 h-5 text-tora-blue" />
@@ -846,14 +1012,12 @@ export default function App() {
           </div>
 
           {/* Manager/Admin: All Team Activity */}
-          <div className="bg-white dark:bg-slate-900 rounded-3xl p-4 sm:p-8 shadow-sm border border-slate-200 dark:border-slate-800 mt-8">
-            <div className="flex items-center justify-between mb-6">
-              <div className="flex items-center gap-3">
-                <div className="p-2 bg-tora-blue/10 rounded-xl">
-                  <Clock className="w-5 h-5 text-tora-blue" />
-                </div>
-                <h3 className="text-xl font-bold text-tora-blue">Recent Team Activity</h3>
+          <div className="bg-white dark:bg-slate-900 rounded-3xl p-4 sm:p-8 shadow-xl border border-slate-200 dark:border-slate-800 mt-8">
+            <div className="flex items-center gap-3 mb-6">
+              <div className="p-2 bg-tora-blue/10 rounded-xl">
+                <Clock className="w-5 h-5 text-tora-blue" />
               </div>
+              <h3 className="text-xl font-bold text-tora-blue">Recent Team Activity</h3>
             </div>
             <div className="overflow-x-auto">
               <table className="w-full text-left border-collapse">
@@ -912,7 +1076,7 @@ export default function App() {
           <div className="grid grid-cols-1 gap-8">
             {/* Booking Section */}
           <div className="space-y-6">
-            <div className="bg-white dark:bg-slate-900 rounded-3xl p-4 sm:p-8 shadow-sm border border-slate-200 dark:border-slate-800">
+            <div className="bg-white dark:bg-slate-900 rounded-3xl p-4 sm:p-8 shadow-xl border border-slate-200 dark:border-slate-800">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6 sm:mb-8">
                 <div className="flex items-center gap-3">
                   <div className="p-2 bg-tora-blue/10 rounded-xl">
@@ -949,8 +1113,15 @@ export default function App() {
                     selected={selectedRange}
                     onSelect={setSelectedRange}
                     numberOfMonths={1}
+                    defaultMonth={addMonths(new Date(), 1)}
+                    startMonth={startOfYear(new Date())}
                     disabled={[
                       { before: addWeeks(startOfDay(new Date()), 4) },
+                      (date: Date) => {
+                        const year = date.getFullYear().toString();
+                        const balance = user.balances[year] || 0;
+                        return balance <= 0;
+                      },
                       ...bookedDates
                     ]}
                     className="m-0"
@@ -972,11 +1143,12 @@ export default function App() {
                 <div className="flex flex-col justify-between space-y-6">
                   <div className="space-y-4">
                     <label className="text-[10px] uppercase tracking-widest text-tora-blue font-bold px-1 opacity-70">Reason for Request (Optional)</label>
-                    <textarea 
+                    <input 
+                      type="text"
                       value={reason}
-                      onChange={(e) => setReason(e.target.value)}
-                      placeholder="e.g. Family wedding, mental health day, etc."
-                      className="w-full bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700 rounded-2xl px-4 py-3 text-sm focus:outline-none focus:ring-2 focus:ring-tora-blue/20 dark:text-white min-h-[100px] resize-none"
+                      onChange={(e) => setReason(e.target.value.slice(0, 30))}
+                      maxLength={30}
+                      className="w-full bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700 rounded-xl px-4 py-3 text-sm focus:outline-none focus:ring-2 focus:ring-tora-blue/20 dark:text-white transition-all"
                     />
                   </div>
 
@@ -1025,9 +1197,14 @@ export default function App() {
             </div>
 
             {/* My Requests List - REINTEGRATED */}
-            <div className="bg-white dark:bg-slate-900 rounded-3xl p-4 sm:p-8 shadow-sm border border-slate-200 dark:border-slate-800">
+            <div className="bg-white dark:bg-slate-900 rounded-3xl p-4 sm:p-8 shadow-xl border border-slate-200 dark:border-slate-800">
               <div className="flex items-center justify-between mb-6">
-                <h3 className="text-xl font-bold text-tora-blue">My Requests</h3>
+                <div className="flex items-center gap-3">
+                  <div className="p-2 bg-tora-blue/10 rounded-xl">
+                    <FileText className="w-5 h-5 text-tora-blue" />
+                  </div>
+                  <h3 className="text-xl font-bold text-tora-blue">My Requests</h3>
+                </div>
                 <span className="bg-tora-blue/10 text-tora-blue px-3 py-1 rounded-full text-[10px] font-bold uppercase tracking-wider">
                   {requests.filter(r => r.user_id === user.id).length} Total
                 </span>
