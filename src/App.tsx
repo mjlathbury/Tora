@@ -90,6 +90,34 @@ const isClosedDay = (date: Date) => {
   );
 };
 
+const STORAGE_KEYS = {
+  USERS: 'tora_users',
+  REQUESTS: 'tora_requests',
+  THEME: 'tora_theme',
+  USER_ID: 'tora_user_id'
+};
+
+const DEFAULT_BANK_HOLIDAYS: BankHoliday[] = [
+  { id: 1, date: '2025-01-01', name: "New Year's Day" },
+  { id: 2, date: '2025-04-18', name: "Good Friday" },
+  { id: 3, date: '2025-04-20', name: "Easter Sunday (Closed)" },
+  { id: 4, date: '2025-04-21', name: "Easter Monday" },
+  { id: 5, date: '2025-05-05', name: "Early May Bank Holiday" },
+  { id: 6, date: '2025-05-26', name: "Spring Bank Holiday" },
+  { id: 7, date: '2025-08-25', name: "Summer Bank Holiday" },
+  { id: 8, date: '2025-12-25', name: "Christmas Day (Closed)" },
+  { id: 9, date: '2025-12-26', name: "Boxing Day (Closed)" },
+  { id: 10, date: '2026-01-01', name: "New Year's Day" },
+  { id: 11, date: '2026-04-03', name: "Good Friday" },
+  { id: 12, date: '2026-04-05', name: "Easter Sunday (Closed)" },
+  { id: 13, date: '2026-04-06', name: "Easter Monday" },
+  { id: 14, date: '2026-05-04', name: "Early May Bank Holiday" },
+  { id: 15, date: '2026-05-25', name: "Spring Bank Holiday" },
+  { id: 16, date: '2026-08-31', name: "Summer Bank Holiday" },
+  { id: 17, date: '2026-12-25', name: "Christmas Day (Closed)" },
+  { id: 18, date: '2026-12-26', name: "Boxing Day (Closed)" }
+];
+
 export default function App() {
   const [user, setUser] = useState<User | null>(null);
   const [requests, setRequests] = useState<LeaveRequest[]>([]);
@@ -147,7 +175,32 @@ export default function App() {
   }, [theme]);
 
   useEffect(() => {
-    const savedUserId = localStorage.getItem("tora_user_id");
+    const savedUserId = localStorage.getItem(STORAGE_KEYS.USER_ID);
+    
+    // Initialize data if not present
+    if (!localStorage.getItem(STORAGE_KEYS.USERS)) {
+      const initialUsers: User[] = [
+        {
+          id: 1,
+          name: "Administrator",
+          email: "admin@tora.com",
+          employee_number: "23042304",
+          role: 'admin',
+          contract_hours_per_week: 40,
+          entitlement_weeks: 5.6,
+          carry_over_hours: 0,
+          current_year_bank: 999
+        }
+      ];
+      localStorage.setItem(STORAGE_KEYS.USERS, JSON.stringify(initialUsers));
+    }
+    
+    if (!localStorage.getItem(STORAGE_KEYS.REQUESTS)) {
+      localStorage.setItem(STORAGE_KEYS.REQUESTS, JSON.stringify([]));
+    }
+
+    setBankHolidays(DEFAULT_BANK_HOLIDAYS);
+
     if (savedUserId) {
       fetchData(parseInt(savedUserId));
     } else {
@@ -155,174 +208,153 @@ export default function App() {
     }
   }, []);
 
-  const fetchData = async (userId: number) => {
+  const fetchData = (userId: number) => {
     try {
-      const timestamp = Date.now();
-      const responses = await Promise.all([
-        fetch(`/api/user?id=${userId}&t=${timestamp}`),
-        fetch(`/api/leave-requests?user_id=${userId}&t=${timestamp}`),
-        fetch(`/api/bank-holidays?t=${timestamp}`)
-      ]);
-
-      // Check if any response is not OK
-      for (const res of responses) {
-        if (!res.ok) {
-          if (res.status === 404) {
-            localStorage.removeItem("tora_user_id");
-            setUser(null);
-            return; // Gracefully exit if user is not found
-          }
-          const errorText = await res.text();
-          throw new Error(`API error (${res.status}): ${errorText || res.statusText}`);
-        }
-      }
-
-      const [userRes, reqRes, bhRes] = responses;
-      const userData = await userRes.json();
-      const reqData = await reqRes.json();
-      const bhData = await bhRes.json();
+      const users: User[] = JSON.parse(localStorage.getItem(STORAGE_KEYS.USERS) || '[]');
+      const allRequests: LeaveRequest[] = JSON.parse(localStorage.getItem(STORAGE_KEYS.REQUESTS) || '[]');
       
-      if (userData && !userData.error) {
-        console.log("User data fetched successfully:", userData);
+      const userData = users.find(u => u.id === userId);
+      
+      if (userData) {
         setUser(userData);
         setUserName(userData.name || "");
         setEmployeeNumber(userData.employee_number || "");
-        setRequests(reqData);
-        setBankHolidays(bhData);
-        localStorage.setItem("tora_user_id", userData.id.toString());
-
-        // If admin, fetch all users
-        if (userData.role === 'admin') {
-          console.log(`Fetching all users as admin ${userData.id}`);
-          const usersRes = await fetch(`/api/admin/users?admin_id=${userData.id}&t=${Date.now()}`);
-          if (usersRes.ok) {
-            const usersData = await usersRes.json();
-            console.log(`Fetched ${usersData.length} users`);
-            setAllUsers(usersData);
-          } else {
-            console.error("Failed to fetch all users:", await usersRes.text());
-          }
+        
+        if (userData.role === 'admin' || userData.role === 'manager') {
+          setRequests(allRequests);
+          setAllUsers(users);
+        } else {
+          setRequests(allRequests.filter(r => r.user_id === userId));
         }
+        
+        localStorage.setItem(STORAGE_KEYS.USER_ID, userId.toString());
       } else {
         setUser(null);
-        localStorage.removeItem("tora_user_id");
+        localStorage.removeItem(STORAGE_KEYS.USER_ID);
       }
     } catch (error) {
       console.error("Error fetching data:", error);
-      // If it's a network error, maybe the server is restarting
-      if (error instanceof Error && error.message.includes("Failed to fetch")) {
-        console.warn("Network error detected. The server might be restarting.");
-      }
     } finally {
       setLoading(false);
     }
   };
 
-  const handleDeleteUser = async (targetUserId: number) => {
-    if (!user || user.role !== 'admin') {
-      console.error("Delete failed: User is not an admin or not logged in", user);
-      return;
-    }
-    
-    console.log(`Attempting to delete user ${targetUserId} as admin ${user.id}`);
+  const handleDeleteUser = (targetUserId: number) => {
+    if (!user || user.role !== 'admin') return;
     
     try {
-      const res = await fetch(`/api/admin/users/${targetUserId}?admin_id=${user.id}`, {
-        method: 'DELETE'
-      });
+      const users: User[] = JSON.parse(localStorage.getItem(STORAGE_KEYS.USERS) || '[]');
+      const requests: LeaveRequest[] = JSON.parse(localStorage.getItem(STORAGE_KEYS.REQUESTS) || '[]');
       
-      const data = await res.json();
-      console.log("[DELETE] Response data:", data);
+      const updatedUsers = users.filter(u => u.id !== targetUserId);
+      const updatedRequests = requests.filter(r => r.user_id !== targetUserId);
       
-      if (res.ok) {
-        console.log(`[DELETE] Successfully deleted user ${targetUserId}`);
-        setConfirmDeleteId(null);
-        if (data.users) {
-          setAllUsers(data.users);
-        }
-        // Also refresh other data to ensure bank balances are correct
-        await fetchData(user.id);
-      } else {
-        console.error("[DELETE] Failed:", data);
-        setError(data.error || "Failed to delete user");
-      }
+      localStorage.setItem(STORAGE_KEYS.USERS, JSON.stringify(updatedUsers));
+      localStorage.setItem(STORAGE_KEYS.REQUESTS, JSON.stringify(updatedRequests));
+      
+      setConfirmDeleteId(null);
+      fetchData(user.id);
     } catch (error) {
-      console.error("[DELETE] Network error:", error);
-      setError("Network error while deleting user. Please check your connection.");
+      console.error("Error deleting user:", error);
+      setError("Failed to delete user.");
     }
   };
 
-  const handleUpdateUserRole = async (targetUserId: number, newRole: string) => {
+  const handleUpdateUserRole = (targetUserId: number, newRole: string) => {
     if (!user || user.role !== 'admin') return;
     try {
-      const res = await fetch(`/api/admin/users/${targetUserId}/role?admin_id=${user.id}`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ role: newRole })
-      });
-      const data = await res.json();
-      if (res.ok) {
-        if (data.users) {
-          setAllUsers(data.users);
-        }
-        fetchData(user.id);
-      } else {
-        setError(data.error || "Failed to update role");
-      }
+      const users: User[] = JSON.parse(localStorage.getItem(STORAGE_KEYS.USERS) || '[]');
+      const updatedUsers = users.map(u => 
+        u.id === targetUserId ? { ...u, role: newRole as any } : u
+      );
+      
+      localStorage.setItem(STORAGE_KEYS.USERS, JSON.stringify(updatedUsers));
+      fetchData(user.id);
     } catch (error) {
       console.error("Error updating user role:", error);
       setError("Failed to update user role.");
     }
   };
 
-  const handleAddUser = async () => {
+  const handleAddUser = () => {
     if (!user || user.role !== 'admin') return;
     if (!newUserName || !newUserEmpNum) {
       setError("Name and Employee Number are required.");
       return;
     }
     try {
-      const res = await fetch(`/api/admin/users?admin_id=${user.id}`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ 
-          name: newUserName, 
-          employee_number: newUserEmpNum
-        })
-      });
-      const data = await res.json();
-      if (res.ok) {
-        setAllUsers(data.users);
-        setNewUserName("");
-        setNewUserEmpNum("");
-      } else {
-        setError(data.error || "Failed to add user");
+      const users: User[] = JSON.parse(localStorage.getItem(STORAGE_KEYS.USERS) || '[]');
+      
+      if (users.some(u => u.employee_number === newUserEmpNum)) {
+        setError("Employee number already exists.");
+        return;
       }
+
+      const newUser: User = {
+        id: Date.now(),
+        name: newUserName,
+        email: `${newUserEmpNum}@tora.com`,
+        employee_number: newUserEmpNum,
+        role: 'employee',
+        contract_hours_per_week: 40,
+        entitlement_weeks: 5.6,
+        carry_over_hours: 0,
+        current_year_bank: 40 * 5.6
+      };
+      
+      const updatedUsers = [...users, newUser];
+      localStorage.setItem(STORAGE_KEYS.USERS, JSON.stringify(updatedUsers));
+      
+      setNewUserName("");
+      setNewUserEmpNum("");
+      fetchData(user.id);
     } catch (error) {
       console.error("Error adding user:", error);
       setError("Failed to add user.");
     }
   };
 
-  const handleLogin = async () => {
+  const handleLogin = () => {
     if (!userName || !employeeNumber) return;
     setLoading(true);
     setError(null);
+    
     try {
-      const res = await fetch("/api/login", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name: userName, employee_number: employeeNumber })
-      });
-      const userData = await res.json();
-      if (res.ok && userData && !userData.error) {
-        await fetchData(userData.id);
+      // Special Administrator Login bypass if no users exist or for root admin
+      if (userName === "admin" && employeeNumber === "23042304") {
+        const users: User[] = JSON.parse(localStorage.getItem(STORAGE_KEYS.USERS) || '[]');
+        let admin = users.find(u => u.employee_number === "23042304");
+        if (!admin) {
+           // Should have been initialized in useEffect, but just in case
+           admin = {
+            id: 1,
+            name: "Administrator",
+            email: "admin@tora.com",
+            employee_number: "23042304",
+            role: 'admin',
+            contract_hours_per_week: 40,
+            entitlement_weeks: 5.6,
+            carry_over_hours: 0,
+            current_year_bank: 999
+          };
+          users.push(admin);
+          localStorage.setItem(STORAGE_KEYS.USERS, JSON.stringify(users));
+        }
+        fetchData(admin.id);
+        return;
+      }
+
+      const users: User[] = JSON.parse(localStorage.getItem(STORAGE_KEYS.USERS) || '[]');
+      const foundUser = users.find(u => u.employee_number === employeeNumber && u.name.toLowerCase() === userName.toLowerCase());
+      
+      if (foundUser) {
+        fetchData(foundUser.id);
       } else {
-        setError(userData.error || "Incorrect user details. Access denied.");
+        setError("Incorrect user details. Access denied.");
       }
     } catch (error) {
       console.error("Login error:", error);
-      setError("Failed to connect to server.");
+      setError("An error occurred during login.");
     } finally {
       setLoading(false);
     }
@@ -369,8 +401,8 @@ export default function App() {
     return { holidayDays, daysOff, bhDays, totalHours: isUnpaid ? 0 : totalHours };
   }, [selectedRange, user, bankHolidays, isUnpaid]);
 
-  const handleSubmit = async () => {
-    if (!selectedRange?.from || !selectedRange?.to || !user) return;
+  const handleSubmit = () => {
+    if (!selectedRange?.from || !selectedRange?.to || !user || !calculation) return;
 
     // Lead time validation: 4 weeks
     const minDate = addWeeks(startOfDay(new Date()), 4);
@@ -379,27 +411,44 @@ export default function App() {
       return;
     }
 
+    if (!isUnpaid && user.current_year_bank < calculation.totalHours) {
+      setError("Insufficient holiday balance.");
+      return;
+    }
+
     setSubmitting(true);
     try {
-      const res = await fetch("/api/leave-requests", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          user_id: user.id,
-          start_date: format(selectedRange.from, 'yyyy-MM-dd'),
-          end_date: format(selectedRange.to, 'yyyy-MM-dd'),
-          type: isUnpaid ? 'unpaid' : 'holiday',
-          reason: reason
-        })
-      });
-      if (res.ok) {
-        setSelectedRange(undefined);
-        setReason("");
-        fetchData(user.id);
-      } else {
-        const err = await res.json();
-        setError(err.error || "Failed to submit request");
+      const users: User[] = JSON.parse(localStorage.getItem(STORAGE_KEYS.USERS) || '[]');
+      const requests: LeaveRequest[] = JSON.parse(localStorage.getItem(STORAGE_KEYS.REQUESTS) || '[]');
+      
+      const newRequest: LeaveRequest = {
+        id: Date.now(),
+        user_id: user.id,
+        user_name: user.name,
+        user_employee_number: user.employee_number,
+        start_date: format(selectedRange.from, 'yyyy-MM-dd'),
+        end_date: format(selectedRange.to, 'yyyy-MM-dd'),
+        type: isUnpaid ? 'unpaid' : 'holiday',
+        status: 'pending',
+        total_hours: calculation.totalHours,
+        reason: reason,
+        created_at: new Date().toISOString()
+      };
+      
+      const updatedRequests = [newRequest, ...requests];
+      localStorage.setItem(STORAGE_KEYS.REQUESTS, JSON.stringify(updatedRequests));
+      
+      // Deduct balance immediately if holiday
+      if (!isUnpaid) {
+        const updatedUsers = users.map(u => 
+          u.id === user.id ? { ...u, current_year_bank: u.current_year_bank - calculation.totalHours } : u
+        );
+        localStorage.setItem(STORAGE_KEYS.USERS, JSON.stringify(updatedUsers));
       }
+
+      setSelectedRange(undefined);
+      setReason("");
+      fetchData(user.id);
     } catch (error) {
       console.error("Error submitting request:", error);
       setError("Failed to submit request.");
@@ -408,27 +457,49 @@ export default function App() {
     }
   };
 
-  const handleStatusChange = async (id: number, status: string) => {
+  const handleStatusChange = (id: number, status: string) => {
     if (!user) return;
     try {
-      const res = await fetch(`/api/leave-requests/${id}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ status, admin_id: user.id })
-      });
-      if (res.ok) {
-        fetchData(user.id);
-      } else {
-        const err = await res.json();
-        setError(err.error || "Failed to update status");
+      const users: User[] = JSON.parse(localStorage.getItem(STORAGE_KEYS.USERS) || '[]');
+      const requests: LeaveRequest[] = JSON.parse(localStorage.getItem(STORAGE_KEYS.REQUESTS) || '[]');
+      
+      const request = requests.find(r => r.id === id);
+      if (!request) return;
+
+      // Handle balance refund/deduction if status changes from/to declined
+      let updatedUsers = [...users];
+      if (request.type === 'holiday') {
+        const isCurrentlyActive = request.status === 'pending' || request.status === 'approved';
+        const willBeActive = status === 'pending' || status === 'approved';
+
+        if (isCurrentlyActive && status === 'declined') {
+          // Refund
+          updatedUsers = users.map(u => 
+            u.id === request.user_id ? { ...u, current_year_bank: u.current_year_bank + request.total_hours } : u
+          );
+        } else if (request.status === 'declined' && willBeActive) {
+          // Re-deduct
+          updatedUsers = users.map(u => 
+            u.id === request.user_id ? { ...u, current_year_bank: u.current_year_bank - request.total_hours } : u
+          );
+        }
       }
+
+      const updatedRequests = requests.map(r => 
+        r.id === id ? { ...r, status: status as any } : r
+      );
+      
+      localStorage.setItem(STORAGE_KEYS.USERS, JSON.stringify(updatedUsers));
+      localStorage.setItem(STORAGE_KEYS.REQUESTS, JSON.stringify(updatedRequests));
+      
+      fetchData(user.id);
     } catch (error) {
       console.error("Error updating status:", error);
       setError("Failed to update request status.");
     }
   };
 
-  const handleCancel = async (id: number, status: string) => {
+  const handleCancel = (id: number) => {
     if (confirmCancelId !== id) {
       setConfirmCancelId(id);
       setTimeout(() => {
@@ -438,26 +509,32 @@ export default function App() {
     }
 
     setConfirmCancelId(null);
-    // Optimistic update
-    const previousRequests = [...requests];
-    setRequests(requests.filter(req => req.id !== id));
-    
     setCancellingId(id);
+    
     try {
-      const res = await fetch(`/api/leave-requests/${id}`, {
-        method: "DELETE"
-      });
-      if (res.ok) {
-        fetchData(user!.id); // Refresh to get updated balance and confirm state
-      } else {
-        const err = await res.json();
-        setError(err.error || "Failed to remove request");
-        setRequests(previousRequests); // Rollback
+      const users: User[] = JSON.parse(localStorage.getItem(STORAGE_KEYS.USERS) || '[]');
+      const requests: LeaveRequest[] = JSON.parse(localStorage.getItem(STORAGE_KEYS.REQUESTS) || '[]');
+      
+      const request = requests.find(r => r.id === id);
+      if (!request) return;
+
+      // Refund balance if not declined
+      let updatedUsers = [...users];
+      if (request.type === 'holiday' && request.status !== 'declined') {
+        updatedUsers = users.map(u => 
+          u.id === request.user_id ? { ...u, current_year_bank: u.current_year_bank + request.total_hours } : u
+        );
       }
+
+      const updatedRequests = requests.filter(r => r.id !== id);
+      
+      localStorage.setItem(STORAGE_KEYS.USERS, JSON.stringify(updatedUsers));
+      localStorage.setItem(STORAGE_KEYS.REQUESTS, JSON.stringify(updatedRequests));
+      
+      fetchData(user!.id);
     } catch (error) {
       console.error("Error removing request:", error);
       setError("An error occurred while removing the request.");
-      setRequests(previousRequests); // Rollback
     } finally {
       setCancellingId(null);
     }
@@ -988,7 +1065,7 @@ export default function App() {
                     </div>
                     
                     <button 
-                      onClick={() => handleCancel(req.id, req.status)}
+                      onClick={() => handleCancel(req.id)}
                       disabled={cancellingId === req.id}
                       className={cn(
                         "px-4 py-2 rounded-xl text-[10px] font-bold uppercase tracking-widest transition-all shadow-sm disabled:opacity-50",
