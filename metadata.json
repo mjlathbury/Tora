@@ -1,0 +1,5 @@
+{
+  "name": "TORA",
+  "description": "A premium holiday leave management application with hourly bank tracking, UK bank holiday awareness, and role-based access control.",
+  "requestFramePermissions": []
+}
